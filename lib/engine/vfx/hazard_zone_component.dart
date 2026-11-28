@@ -120,6 +120,7 @@ class HazardZoneComponent extends PositionComponent
           _pulseAreaDamage(defaultStatusTagFor(ElementType.thermal));
         }
       case HazardZoneKind.gravityWell:
+        game.revealCloakedEnemiesNear(position, radius * 1.35);
         final pullRadiusSq = math.pow(radius * 1.35, 2);
         for (final enemy in List<EnemyComponent>.of(game.activeEnemies)) {
           if (!enemy.isMounted || enemy.isDead) {

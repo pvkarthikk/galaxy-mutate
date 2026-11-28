@@ -10,7 +10,9 @@ import '../../domain/combat/hit_event.dart';
 import '../../domain/combat/run_state.dart';
 import '../../domain/combat/status_effect.dart';
 import '../../domain/combat/target_selector.dart';
+import '../../domain/hive/mutations.dart';
 import '../aegis_hive_game.dart';
+import '../vfx/beam_vfx_component.dart';
 
 /// Base procedural enemy entity moving down the 9:16 battlefield toward the dome.
 class EnemyComponent extends PositionComponent
@@ -22,6 +24,7 @@ class EnemyComponent extends PositionComponent
     required this.maxHp,
     required Vector2 startPosition,
     this.isMutated = false,
+    this.behavioralMutation,
   }) : currentHp = maxHp,
        _baseX = startPosition.x,
        super(
@@ -30,6 +33,9 @@ class EnemyComponent extends PositionComponent
          anchor: Anchor.center,
          priority: 10,
        ) {
+    if (behavioralMutation == BehavioralMutationId.cloakedStalkers) {
+      isTargetable = false;
+    }
     _fillPaint.color = _fillColorFor(stats.archetype);
     _strokePaint.color = _strokeColorFor(stats.archetype);
   }
@@ -46,8 +52,11 @@ class EnemyComponent extends PositionComponent
   /// Current remaining HP.
   double currentHp;
 
-  /// Whether this enemy holds any active Hive mutation.
+  /// Whether this enemy holds any explicit mutation flag.
   final bool isMutated;
+
+  /// Optional Axis-2 Behavioral Mutation active on this enemy.
+  final BehavioralMutationId? behavioralMutation;
 
   /// Whether weapons are allowed to target this enemy.
   bool isTargetable = true;
@@ -58,10 +67,17 @@ class EnemyComponent extends PositionComponent
   double _baseX;
   double _ageSeconds = 0.0;
   double _hitFlashTimer = 0.0;
+  double _behaviorTimer = 0.0;
+  double _nextEmpTriggerSeconds = 0.8;
+  double _nextAcidShotSeconds = 0.5;
+  bool _hasBlinked = false;
   bool _hasTerminated = false;
 
   /// Whether this enemy has already died or impacted the dome.
   bool get isDead => currentHp <= 0 || _hasTerminated;
+
+  /// Whether this enemy is currently hidden in stealth.
+  bool get isCloaked => !isTargetable;
 
   final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
   final Paint _strokePaint = Paint()
@@ -76,9 +92,21 @@ class EnemyComponent extends PositionComponent
     ..style = PaintingStyle.stroke
     ..strokeWidth = 2.0;
   final Paint _statusBadgePaint = Paint()..style = PaintingStyle.fill;
+  final Paint _mutationOverlayPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.6;
+
+  /// Reveals a cloaked enemy so weapons can lock onto it.
+  void reveal() {
+    isTargetable = true;
+  }
 
   /// Converts this component into an immutable [TargetCandidate] snapshot.
   TargetCandidate toTargetCandidate() {
+    final hasAnyMutation =
+        isMutated ||
+        behavioralMutation != null ||
+        game.hiveEngine.activeDamageMutations.isNotEmpty;
     return TargetCandidate(
       id: enemyId,
       x: position.x,
@@ -86,7 +114,7 @@ class EnemyComponent extends PositionComponent
       hp: currentHp,
       maxHp: maxHp,
       archetype: stats.archetype,
-      isMutated: isMutated,
+      isMutated: hasAnyMutation,
       isTargetable: isTargetable && !isDead,
     );
   }
@@ -121,7 +149,8 @@ class EnemyComponent extends PositionComponent
     if (_hasTerminated || deltaY <= 0) {
       return;
     }
-    position.y = math.max(ArenaConstants.spawnY, position.y - deltaY);
+    final scaled = deltaY * game.hiveEngine.knockbackMultiplier;
+    position.y = math.max(ArenaConstants.spawnY, position.y - scaled);
   }
 
   /// Pulls this enemy smoothly toward [center] (used by Gravity Vortex).
@@ -129,12 +158,16 @@ class EnemyComponent extends PositionComponent
     if (_hasTerminated || strength <= 0 || dt <= 0) {
       return;
     }
+    final scaledStrength = strength * game.hiveEngine.pullForceMultiplier;
+    if (scaledStrength <= 0) {
+      return;
+    }
     final delta = center - position;
     final dist = delta.length;
     if (dist <= 4.0) {
       return;
     }
-    final step = math.min(dist - 2.0, strength * dt);
+    final step = math.min(dist - 2.0, scaledStrength * dt);
     delta.scale(step / dist);
     position.add(delta);
     position.x = position.x.clamp(
@@ -173,16 +206,100 @@ class EnemyComponent extends PositionComponent
       }
     }
 
-    position.y += stats.moveSpeed * statuses.movementSpeedMultiplier * dt;
-    if (stats.lateralAmplitude > 0) {
-      final nextX =
-          _baseX +
-          math.sin(_ageSeconds * stats.lateralFrequency) *
-              stats.lateralAmplitude;
-      position.x = nextX.clamp(
-        stats.radius + 8.0,
-        ArenaConstants.worldWidth - stats.radius - 8.0,
-      );
+    var haltedForAcidSpit = false;
+    switch (behavioralMutation) {
+      case BehavioralMutationId.voidBlinkers:
+        if (!_hasBlinked && position.y >= 16.0) {
+          _behaviorTimer += dt;
+          if (_behaviorTimer >= 0.65) {
+            _hasBlinked = true;
+            _behaviorTimer = 0.0;
+            final fromPos = position.clone();
+            position.y = math.max(position.y, 332.0);
+            game.world.add(
+              ShockwaveRingComponent(
+                center: fromPos,
+                color: const Color(0xFFC084FC),
+                startRadius: 4.0,
+                endRadius: 24.0,
+                durationSeconds: 0.20,
+              ),
+            );
+            game.world.add(
+              ShockwaveRingComponent(
+                center: position.clone(),
+                color: const Color(0xFFC084FC),
+                startRadius: 6.0,
+                endRadius: 28.0,
+                durationSeconds: 0.24,
+              ),
+            );
+          }
+        }
+      case BehavioralMutationId.empDisruptors:
+        if (position.y >= 110.0) {
+          _behaviorTimer += dt;
+          if (_behaviorTimer >= _nextEmpTriggerSeconds) {
+            _behaviorTimer = 0.0;
+            _nextEmpTriggerSeconds = 5.0;
+            game.jamHighestLevelTurret(4.0);
+            game.world.add(
+              ShockwaveRingComponent(
+                center: position.clone(),
+                color: const Color(0xFF38BDF8),
+                startRadius: 8.0,
+                endRadius: 46.0,
+                durationSeconds: 0.28,
+              ),
+            );
+          }
+        }
+      case BehavioralMutationId.cloakedStalkers:
+        if (!isTargetable && position.y >= ArenaConstants.dangerLineY) {
+          reveal();
+        }
+      case BehavioralMutationId.acidSpitters:
+        if (position.y >= 505.0) {
+          haltedForAcidSpit = true;
+          position.y = 505.0;
+          _behaviorTimer += dt;
+          if (_behaviorTimer >= _nextAcidShotSeconds) {
+            _behaviorTimer = 0.0;
+            _nextAcidShotSeconds = 2.6;
+            game.applyDirectDomeDamage(4.0);
+            game.suppressDomeShieldRegen(4.0);
+            game.world.add(
+              BeamPolylineVfxComponent(
+                points: <Vector2>[
+                  position.clone(),
+                  Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY),
+                ],
+                color: const Color(0xFF84CC16),
+                strokeWidth: 2.2,
+                durationSeconds: 0.20,
+              ),
+            );
+          }
+        }
+      case null:
+        break;
+    }
+
+    if (!haltedForAcidSpit) {
+      final speedScale =
+          statuses.movementSpeedMultiplier *
+          game.hiveEngine.enemySpeedMultiplier;
+      position.y += stats.moveSpeed * speedScale * dt;
+      if (stats.lateralAmplitude > 0) {
+        final nextX =
+            _baseX +
+            math.sin(_ageSeconds * stats.lateralFrequency) *
+                stats.lateralAmplitude;
+        position.x = nextX.clamp(
+          stats.radius + 8.0,
+          ArenaConstants.worldWidth - stats.radius - 8.0,
+        );
+      }
     }
 
     if (ArenaConstants.hasReachedDome(position.x, position.y, stats.radius)) {
@@ -198,7 +315,14 @@ class EnemyComponent extends PositionComponent
     final center = Offset(size.x / 2, size.y / 2);
     final r = stats.radius;
 
+    final stealthFactor = isCloaked ? 0.35 : 1.0;
+    _fillPaint.color = _fillColorFor(stats.archetype)
+        .withValues(alpha: stealthFactor);
+    _strokePaint.color = _strokeColorFor(stats.archetype)
+        .withValues(alpha: stealthFactor);
+
     _drawSilhouette(canvas, center, r, _fillPaint, _strokePaint);
+    _drawMutationOverlays(canvas, center, r);
 
     if (_hitFlashTimer > 0) {
       final flashAlpha = (_hitFlashTimer / 0.10).clamp(0.0, 1.0);
@@ -216,6 +340,61 @@ class EnemyComponent extends PositionComponent
 
     if (game.runState.forcedTargetEnemyId == enemyId) {
       _drawFocusRing(canvas, center, r + 6.0);
+    }
+  }
+
+  void _drawMutationOverlays(Canvas canvas, Offset center, double radius) {
+    for (final mutation in game.hiveEngine.activeDamageMutations) {
+      switch (mutation) {
+        case DamageMutationId.carapaceArmor:
+          _mutationOverlayPaint.color = const Color(0xFFCBD5E1);
+          canvas.drawPath(
+            _regularPolygon(center, radius + 3.0, 6, rotation: math.pi / 6),
+            _mutationOverlayPaint,
+          );
+        case DamageMutationId.ablativeFrost:
+          _mutationOverlayPaint.color = const Color(0xFF67E8F9);
+          for (var i = 0; i < 4; i++) {
+            final theta = i * math.pi / 2 + math.pi / 4;
+            final p1 = Offset(
+              center.dx + (radius - 1.0) * math.cos(theta),
+              center.dy + (radius - 1.0) * math.sin(theta),
+            );
+            final p2 = Offset(
+              center.dx + (radius + 5.0) * math.cos(theta),
+              center.dy + (radius + 5.0) * math.sin(theta),
+            );
+            canvas.drawLine(p1, p2, _mutationOverlayPaint);
+          }
+        case DamageMutationId.groundedShell:
+          _mutationOverlayPaint.color = const Color(0xFFF59E0B);
+          canvas.drawCircle(center, radius + 3.5, _mutationOverlayPaint);
+        case DamageMutationId.refractiveAura:
+          _mutationOverlayPaint.color = const Color(0xFFF472B6);
+          canvas.drawCircle(center, radius + 4.5, _mutationOverlayPaint);
+        case DamageMutationId.phaseMass:
+          _mutationOverlayPaint.color = const Color(0xFFA78BFA);
+          canvas.drawCircle(center, radius + 4.0, _mutationOverlayPaint);
+      }
+    }
+
+    switch (behavioralMutation) {
+      case BehavioralMutationId.voidBlinkers:
+        _mutationOverlayPaint.color = const Color(0xFFD946EF);
+        canvas.drawCircle(center, radius + 5.5, _mutationOverlayPaint);
+      case BehavioralMutationId.empDisruptors:
+        _mutationOverlayPaint.color = const Color(0xFF38BDF8);
+        canvas.drawCircle(center, radius + 5.5, _mutationOverlayPaint);
+      case BehavioralMutationId.cloakedStalkers:
+        _mutationOverlayPaint.color = isCloaked
+            ? const Color(0x6694A3B8)
+            : const Color(0xCC94A3B8);
+        canvas.drawCircle(center, radius + 5.0, _mutationOverlayPaint);
+      case BehavioralMutationId.acidSpitters:
+        _mutationOverlayPaint.color = const Color(0xFF84CC16);
+        canvas.drawCircle(center, radius + 5.0, _mutationOverlayPaint);
+      case null:
+        break;
     }
   }
 

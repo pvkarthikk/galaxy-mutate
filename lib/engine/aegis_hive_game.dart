@@ -16,6 +16,10 @@ import '../domain/combat/status_effect.dart';
 import '../domain/combat/target_priority.dart';
 import '../domain/combat/target_selector.dart';
 import '../domain/combat/wave_spec.dart';
+import '../domain/hive/hive_config.dart';
+import '../domain/hive/hive_evolution_engine.dart';
+import '../domain/hive/mutations.dart';
+import '../domain/hive/telemetry_tracker.dart';
 import '../domain/synergy/element_reaction.dart';
 import '../domain/synergy/fusion_matrix.dart';
 import '../domain/synergy/fusion_models.dart';
@@ -37,8 +41,10 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.stageNumber = 1,
     int? randomSeed,
     this.autoStartWaves = true,
+    HiveConfig hiveConfig = const HiveConfig.standard(),
     this.initialLoadout = const <int, ({WeaponId weaponId, int level})>{},
   }) : _randomSeed = randomSeed,
+       hiveEngine = HiveEvolutionEngine(config: hiveConfig),
        runStateNotifier = ValueNotifier<RunState>(
          RunState.initial(stageNumber: stageNumber),
        ),
@@ -53,9 +59,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
            height: ArenaConstants.worldHeight,
          ),
        ) {
+    hiveScanNotifier = ValueNotifier<HiveScanState>(hiveEngine.scanState);
     damageResolver = DamageResolver(
       random: randomSeed == null ? null : math.Random(randomSeed),
       reactionEngine: reactionEngine,
+      hiveEngine: hiveEngine,
     );
     discoveryTracker = ComboDiscoveryTracker(
       onDiscovery: (event) {
@@ -92,6 +100,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Layer-1 cross-element reaction evaluator.
   final ElementReactionEngine reactionEngine = ElementReactionEngine();
+
+  /// Live run telemetry tracker for Hive adaptation and post-run breakdown.
+  final TelemetryTracker telemetryTracker = TelemetryTracker();
+
+  /// Configurable 2-axis Hive evolution engine.
+  final HiveEvolutionEngine hiveEngine;
+
+  /// Reactive Hive scan and mutation state for HUD chips and progress bar.
+  late final ValueNotifier<HiveScanState> hiveScanNotifier;
 
   /// Centralized combat damage, status-tag, and reaction pipeline.
   late final DamageResolver damageResolver;
@@ -287,6 +304,10 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       targetStatuses: enemy.statuses,
       elapsedTimeSeconds: _combatElapsedSeconds,
     );
+
+    if (hit.finalDamage > 0) {
+      telemetryTracker.recordDamage(hit.element, hit.finalDamage);
+    }
 
     if (!enemy.isDead) {
       enemy.applyRawDamage(hit.finalDamage);
@@ -703,6 +724,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     double? y,
     double hpMultiplier = 1.0,
     bool isMutated = false,
+    BehavioralMutationId? behavioralMutation,
   }) {
     final stats = EnemyArchetypeCatalog.statsFor(archetype);
     final spawnX = (x ?? ArenaConstants.centerX).clamp(
@@ -716,10 +738,59 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       maxHp: stats.baseHp * hpMultiplier,
       startPosition: Vector2(spawnX, spawnY),
       isMutated: isMutated,
+      behavioralMutation:
+          behavioralMutation ?? hiveEngine.activeBehavioralMutation,
     );
     _activeEnemies.add(enemy);
     world.add(enemy);
     return enemy;
+  }
+
+  /// Jams the highest-level equipped turret for [seconds] (EMP Disruptor).
+  void jamHighestLevelTurret(double seconds) {
+    if (_equippedTurrets.isEmpty || seconds <= 0) {
+      return;
+    }
+    TurretComponent? target;
+    for (final turret in _equippedTurrets.values) {
+      if (target == null || turret.level > target.level) {
+        target = turret;
+      }
+    }
+    target?.jam(seconds);
+  }
+
+  /// Suppresses Fortress Dome shield regeneration for [seconds].
+  void suppressDomeShieldRegen(double seconds) {
+    runStateNotifier.value = runState.suppressShieldRegen(seconds);
+  }
+
+  /// Inflicts [amount] direct ranged damage onto the Fortress Dome.
+  void applyDirectDomeDamage(double amount) {
+    if (amount <= 0) {
+      return;
+    }
+    telemetryTracker.recordDomeDamage(amount);
+    runStateNotifier.value = runState.applyDomeDamage(amount);
+    if (world.isLoaded) {
+      world.dome.triggerDamagePulse();
+    }
+  }
+
+  /// Reveals any cloaked enemies within [radius] of [center].
+  int revealCloakedEnemiesNear(Vector2 center, double radius) {
+    var revealed = 0;
+    for (final enemy in _activeEnemies) {
+      if (!enemy.isMounted || enemy.isDead || !enemy.isCloaked) {
+        continue;
+      }
+      final combined = radius + enemy.stats.radius;
+      if (enemy.position.distanceToSquared(center) <= combined * combined) {
+        enemy.reveal();
+        revealed++;
+      }
+    }
+    return revealed;
   }
 
   /// Resolves the best active [EnemyComponent] using Force Focus and priority.
@@ -776,6 +847,14 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void onEnemyDefeated(EnemyComponent enemy) {
     _activeEnemies.remove(enemy);
     reactionEngine.clearEnemy(enemy.enemyId);
+    telemetryTracker.recordKill(
+      y: enemy.position.y,
+      wasFocused: runState.forcedTargetEnemyId == enemy.enemyId,
+      hadControlTag:
+          enemy.statuses.hasTag(StatusTag.pulled) ||
+          enemy.statuses.hasTag(StatusTag.burning) ||
+          enemy.statuses.hasTag(StatusTag.marked),
+    );
     runStateNotifier.value = runState.recordEnemyKill(
       enemyId: enemy.enemyId,
       xp: enemy.stats.xpReward,
@@ -787,6 +866,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void onEnemyReachedDome(EnemyComponent enemy) {
     _activeEnemies.remove(enemy);
     reactionEngine.clearEnemy(enemy.enemyId);
+    telemetryTracker.recordDomeDamage(enemy.stats.domeDamage);
     var nextState = runState;
     if (nextState.forcedTargetEnemyId == enemy.enemyId) {
       nextState = nextState.setForcedTarget(null);
@@ -821,6 +901,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _combatElapsedSeconds = 0.0;
     _calloutClearTimer = 0.0;
     reactionEngine.reset();
+    telemetryTracker.reset();
+    hiveEngine.reset();
+    hiveScanNotifier.value = hiveEngine.scanState;
     payloadDispatcher.resetCooldowns();
     latestSynergyCallout.value = null;
 
@@ -850,6 +933,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     var nextState = runState.tickShieldRegen(dt);
 
     if (autoStartWaves) {
+      final previousWave = nextState.currentWave;
       final spawns = _stageDirector.update(
         dt,
         activeEnemyCount: _activeEnemies.length,
@@ -866,6 +950,12 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         );
       }
       nextState = nextState.advanceWave(_stageDirector.currentWaveNumber);
+      if (nextState.currentWave > previousWave) {
+        hiveScanNotifier.value = hiveEngine.onWaveStarted(
+          nextState.currentWave,
+          telemetryTracker,
+        );
+      }
       if (_stageDirector.isStageCompleted && _activeEnemies.isEmpty) {
         nextState = nextState.markVictory();
       }
@@ -878,6 +968,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void onRemove() {
     projectilePool.clear();
     particlePool.clear();
+    hiveScanNotifier.dispose();
     latestSynergyCallout.dispose();
     loadoutRevision.dispose();
     runStateNotifier.dispose();

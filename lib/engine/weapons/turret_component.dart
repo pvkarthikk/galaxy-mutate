@@ -127,7 +127,13 @@ class TurretComponent extends PositionComponent
       return;
     }
 
-    final target = game.selectCurrentTarget();
+    var target = game.selectCurrentTarget();
+    if (target == null &&
+        (_definition.id == WeaponId.gravityVortex ||
+            _definition.id == WeaponId.flamewheel ||
+            _definition.id == WeaponId.prismLaser)) {
+      target = _nearestCloakedEnemy();
+    }
     if (target == null) {
       _focusTargetId = null;
       _focusRampStacks = 0;
@@ -438,6 +444,7 @@ class TurretComponent extends PositionComponent
     );
 
     final primaryPos = primaryTarget.position.clone();
+    game.revealCloakedEnemiesNear(primaryPos, s.areaRadius);
     primaryTarget.applyHit(_buildRequest(primaryTarget, s.damage, s));
 
     // Refract split rays to nearby targets (or fan rays if single target).
@@ -570,6 +577,22 @@ class TurretComponent extends PositionComponent
       targetX: enemy.position.x,
       targetY: enemy.position.y,
     );
+  }
+
+  EnemyComponent? _nearestCloakedEnemy() {
+    EnemyComponent? best;
+    var bestDistSq = stats.range * stats.range;
+    for (final enemy in game.activeEnemies) {
+      if (!enemy.isMounted || enemy.isDead || !enemy.isCloaked) {
+        continue;
+      }
+      final distSq = enemy.position.distanceToSquared(position);
+      if (distSq <= bestDistSq) {
+        bestDistSq = distSq;
+        best = enemy;
+      }
+    }
+    return best;
   }
 
   EnemyComponent? _nearestUnvisitedEnemy({

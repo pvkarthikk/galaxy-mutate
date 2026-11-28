@@ -30,7 +30,12 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
   - Layer 2 (`lib/domain/synergy/fusion_models.dart`, `fusion_matrix.dart`): `FusionCatalog` with 10 declarative `TriggerEventType`s × 10 `MiniPayloadType`s across all 45 pairs / 90 directional combos, `PayloadDispatcher` (`maxDepth = 1`, rate-limited), and `ComboDiscoveryTracker`
   - Visual & Interactive Wiring (`lib/engine/`, `lib/ui/`): Triple-rail glowing `===` energy tethers along dome arc in `FortressDomeComponent`, live donated mini-payload realization in `AegisHiveGame`, synergy callout pill, and 4-slot turret picker/upgrader in `CombatPhase1Overlay`
   - Verification Gate: Exhaustive unit tests across all 10 reactions & all 45 pairs / 90 directional combos, `flame_test` live reaction/fusion/tether tests, UI slot selector tests, `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `flutter build apk --debug`
-- [ ] **Phase 4: Configurable 2-Axis Hive Evolution Engine (Damage + Behavioral Mutations)**
+- [x] **Phase 4: Configurable 2-Axis Hive Evolution Engine (Damage + Behavioral Mutations)**
+  - `lib/domain/hive/hive_config.dart`: `HiveConfig` presets (`Off`, `Mild`, `Standard`, `Ruthless`) plus clamped custom slider parameters & JSON serialization
+  - `lib/domain/hive/telemetry_tracker.dart`: Silent rolling damage share by `ElementType` and playstyle ratios (`top40KillRatio`, `singleWeaponCardRatio`, `focusTargetUsage`, `controlCoverage`, `domeDamageTaken`)
+  - `lib/domain/hive/mutations.dart` & `hive_evolution_engine.dart`: 5 Damage Mutations (`Carapace Armor`, `Ablative Frost`, `Grounded Shell`, `Refractive Aura`, `Phase Mass`) with built-in weaknesses & physical trade-offs (FIFO cap of 2) + 4 Behavioral Mutations (`Void Blinkers`, `EMP Disruptors`, `Cloaked Stalkers`, `Acid Spitters`) at Wave 8+
+  - Engine & visual integration: `DamageResolver` resistance/weakness multipliers, `RunState` shield regen suppression, `EnemyComponent` behavioral adaptation + procedural mutation overlays, and stealth reveal in `Gravity Vortex` / `Flamewheel` / `Prism Laser`
+  - Verification Gate: Unit tests for all 4 presets, custom bounds, FIFO cap, all 5 Damage Mutations, all 4 Behavioral triggers, and `flame_test` behavioral verification
 - [ ] **Phase 5: Roguelike Card Draft, Anti-RNG Counter Slot & Combat HUD**
 - [ ] **Phase 6: Local Persistence, 0–2 Run Progression & Combo Codex**
 - [ ] **Phase 7: Ephemeral Session-Only God Mode ("Combo Lab")**

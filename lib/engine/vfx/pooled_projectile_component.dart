@@ -150,6 +150,7 @@ class WeaponProjectileComponent extends PositionComponent
 
     if (_kind == ProjectileKind.sawblade) {
       angle += 10.0 * dt;
+      game.revealCloakedEnemiesNear(position, _areaRadius);
       _handleSawbladeWallBounce();
       _trailTimer += dt;
       if (_trailTimer >= 0.28) {

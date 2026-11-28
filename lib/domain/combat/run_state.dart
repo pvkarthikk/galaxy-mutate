@@ -20,6 +20,7 @@ class RunState {
     required this.shieldRegenPerSecond,
     required this.shieldRegenDelaySeconds,
     required this.timeSinceLastHitSeconds,
+    required this.shieldRegenSuppressedSeconds,
     required this.currentWave,
     required this.totalWaves,
     required this.targetPriority,
@@ -49,6 +50,7 @@ class RunState {
       shieldRegenPerSecond: shieldRegenPerSecond,
       shieldRegenDelaySeconds: shieldRegenDelaySeconds,
       timeSinceLastHitSeconds: shieldRegenDelaySeconds,
+      shieldRegenSuppressedSeconds: 0.0,
       currentWave: 1,
       totalWaves: totalWaves,
       targetPriority: targetPriority,
@@ -83,6 +85,9 @@ class RunState {
 
   /// Elapsed time in seconds since the dome last took damage.
   final double timeSinceLastHitSeconds;
+
+  /// Remaining seconds during which Acid Spitters suppress shield regen.
+  final double shieldRegenSuppressedSeconds;
 
   /// Active wave number (`1..totalWaves`).
   final int currentWave;
@@ -135,6 +140,19 @@ class RunState {
     );
   }
 
+  /// Suppresses Fortress Dome shield regeneration for [seconds].
+  RunState suppressShieldRegen(double seconds) {
+    if (status != RunStatus.active || seconds <= 0) {
+      return this;
+    }
+    return copyWith(
+      shieldRegenSuppressedSeconds: math.max(
+        shieldRegenSuppressedSeconds,
+        seconds,
+      ),
+    );
+  }
+
   /// Advances shield regeneration delay timer and restores shield when eligible.
   RunState tickShieldRegen(double dt) {
     if (status != RunStatus.active || dt <= 0) {
@@ -142,6 +160,17 @@ class RunState {
     }
 
     final nextElapsed = timeSinceLastHitSeconds + dt;
+    if (shieldRegenSuppressedSeconds > 0) {
+      final remainingSuppression = math.max(
+        0.0,
+        shieldRegenSuppressedSeconds - dt,
+      );
+      return copyWith(
+        timeSinceLastHitSeconds: nextElapsed,
+        shieldRegenSuppressedSeconds: remainingSuppression,
+      );
+    }
+
     if (nextElapsed <= shieldRegenDelaySeconds || domeShield >= domeMaxShield) {
       return copyWith(timeSinceLastHitSeconds: nextElapsed);
     }
@@ -211,6 +240,7 @@ class RunState {
     double? shieldRegenPerSecond,
     double? shieldRegenDelaySeconds,
     double? timeSinceLastHitSeconds,
+    double? shieldRegenSuppressedSeconds,
     int? currentWave,
     int? totalWaves,
     TargetPriority? targetPriority,
@@ -231,6 +261,8 @@ class RunState {
           shieldRegenDelaySeconds ?? this.shieldRegenDelaySeconds,
       timeSinceLastHitSeconds:
           timeSinceLastHitSeconds ?? this.timeSinceLastHitSeconds,
+      shieldRegenSuppressedSeconds:
+          shieldRegenSuppressedSeconds ?? this.shieldRegenSuppressedSeconds,
       currentWave: currentWave ?? this.currentWave,
       totalWaves: totalWaves ?? this.totalWaves,
       targetPriority: targetPriority ?? this.targetPriority,

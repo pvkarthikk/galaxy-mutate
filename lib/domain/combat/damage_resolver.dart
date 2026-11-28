@@ -1,13 +1,15 @@
 import 'dart:math' as math;
 
+import '../hive/hive_evolution_engine.dart';
 import '../synergy/element_reaction.dart';
 import 'hit_event.dart';
 import 'status_effect.dart';
 
 /// Centralized damage calculation, status-tag, and reaction pipeline.
 class DamageResolver {
-  /// Creates a [DamageResolver] with optional [random] and [reactionEngine].
-  DamageResolver({math.Random? random, this.reactionEngine})
+  /// Creates a [DamageResolver] with optional [random], [reactionEngine], and
+  /// [hiveEngine].
+  DamageResolver({math.Random? random, this.reactionEngine, this.hiveEngine})
     : _random = random ?? math.Random();
 
   /// Bonus crit probability granted by [StatusTag.marked].
@@ -23,6 +25,9 @@ class DamageResolver {
 
   /// Optional Layer-1 reaction evaluator invoked for non-reaction hits.
   final ElementReactionEngine? reactionEngine;
+
+  /// Optional 2-axis Hive evolution engine applying resistance/weakness math.
+  final HiveEvolutionEngine? hiveEngine;
 
   /// Resolves [request] against [targetCurrentHp] and [targetStatuses],
   /// evaluates cross-element reactions, applies status tags, and emits [HitEvent].
@@ -58,6 +63,9 @@ class DamageResolver {
     }
     if (targetStatuses.hasTag(StatusTag.fractured)) {
       damage *= fracturedDamageMultiplier;
+    }
+    if (hiveEngine != null) {
+      damage *= hiveEngine!.damageMultiplierFor(request.element);
     }
 
     var triggeredReactions = const <ElementReactionTrigger>[];
