@@ -2,6 +2,7 @@ import 'package:flame/game.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/aegis_hive_game.dart';
+import 'combat_phase1_overlay.dart';
 
 /// Top-level Flutter application hosting the Aegis Hive [GameWidget].
 class AegisHiveApp extends StatelessWidget {
@@ -21,6 +22,11 @@ class AegisHiveApp extends StatelessWidget {
         backgroundColor: AegisHiveGame.spaceBackgroundColor,
         body: GameWidget<AegisHiveGame>.controlled(
           gameFactory: gameFactory ?? AegisHiveGame.new,
+          overlayBuilderMap:
+              <String, Widget Function(BuildContext, AegisHiveGame)>{
+                'hud': (context, game) => CombatPhase1Overlay(game: game),
+              },
+          initialActiveOverlays: const <String>['hud'],
         ),
       ),
     );

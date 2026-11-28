@@ -1,12 +1,22 @@
 import 'package:flame/components.dart';
 
+import 'arena/fortress_dome_component.dart';
 import 'components/space_grid_background_component.dart';
+import 'entities/guardian_weapon_component.dart';
 
 /// Fixed-coordinate Flame world containing the Aegis Hive combat arena.
 class AegisHiveWorld extends World {
+  /// Procedural Fortress Dome arc, Shield/HP gauges, and 4 turret mounts.
+  late final FortressDomeComponent dome;
+
+  /// Central Guardian auto-targeting turret.
+  late final GuardianWeaponComponent guardian;
+
   @override
   Future<void> onLoad() async {
     await super.onLoad();
-    await add(SpaceGridBackgroundComponent());
+    dome = FortressDomeComponent();
+    guardian = GuardianWeaponComponent();
+    await addAll([SpaceGridBackgroundComponent(), dome, guardian]);
   }
 }

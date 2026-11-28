@@ -5,7 +5,9 @@ import 'package:flame/components.dart';
 import 'package:flame_test/flame_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galaxy_mutate/engine/aegis_hive_game.dart';
+import 'package:galaxy_mutate/engine/arena/fortress_dome_component.dart';
 import 'package:galaxy_mutate/engine/components/space_grid_background_component.dart';
+import 'package:galaxy_mutate/engine/entities/guardian_weapon_component.dart';
 
 void main() {
   group('AegisHiveGame', () {
@@ -42,8 +44,8 @@ void main() {
     );
 
     testWithGame<AegisHiveGame>(
-      'mounts procedural SpaceGridBackgroundComponent covering 450x800',
-      AegisHiveGame.new,
+      'mounts background, FortressDome with 4 turret slots, and Guardian',
+      () => AegisHiveGame(autoStartWaves: false),
       (game) async {
         await game.ready();
 
@@ -52,6 +54,17 @@ void main() {
             .toList();
         expect(backgrounds, hasLength(1));
         expect(backgrounds.single.size, equals(Vector2(450, 800)));
+
+        final domes = game.world.children
+            .whereType<FortressDomeComponent>()
+            .toList();
+        expect(domes, hasLength(1));
+        expect(domes.single.turretMountPositions, hasLength(4));
+
+        final guardians = game.world.children
+            .whereType<GuardianWeaponComponent>()
+            .toList();
+        expect(guardians, hasLength(1));
       },
     );
   });

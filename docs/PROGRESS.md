@@ -14,7 +14,12 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
     - `lib/ui/` (`aegis_hive_app.dart` hosting `GameWidget<AegisHiveGame>`)
   - Fixed logical resolution `450 × 800` via `CameraComponent.withFixedResolution` (`Anchor.topLeft`)
   - Verification Gate: `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, `flutter build apk --debug`
-- [ ] **Phase 1: Core Combat Arena, Fortress Dome & Wave Loop**
+- [x] **Phase 1: Core Combat Arena, Fortress Dome & Wave Loop**
+  - `lib/domain/combat/`: Immutable models for `ElementType`, `TargetPriority`, `EnemyArchetype` (`Swarmer`, `Flanker`, `Bruiser`, `Mini-Boss`, `Stage Boss`), `WaveSpec` / `StageWaveCatalog`, `RunState`, `TargetSelector`, and `StageDirector` (15 waves with Mini-Bosses on Waves 5 & 10 and Stage Boss on Wave 15)
+  - `lib/engine/arena/fortress_dome_component.dart`: Procedural Fortress Dome arc (`bottom ~16%`), curved Shield/HP gauges, central Guardian hub, 4 turret mounts (`T1..T4`), and pulsing Danger Line
+  - `lib/engine/entities/`: `EnemyComponent` (distinct geometric silhouettes, hit flash, HP bar, tap-to-focus ring), `GuardianWeaponComponent`, and `GuardianProjectileComponent`
+  - `lib/ui/combat_phase1_overlay.dart`: Wave/vitals top bar, `TARGET` priority cycler, Force Focus badge, and Victory/Defeat restart modal
+  - Verification Gate: Pure Dart tests for targeting, dome geometry, `RunState`, and 15-wave progression; `flame_test` combat arena suite; UI HUD widget test; `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `flutter build apk --debug`
 - [ ] **Phase 2: 10-Weapon Arsenal & Elemental Tagging Pipeline**
 - [ ] **Phase 3: 2-Layer "All Combos" Synergy Engine (10 Reactions + 45 Pairwise Fusions)**
 - [ ] **Phase 4: Configurable 2-Axis Hive Evolution Engine (Damage + Behavioral Mutations)**
