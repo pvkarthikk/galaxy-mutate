@@ -12,9 +12,13 @@ import '../domain/combat/enemy_archetype.dart';
 import '../domain/combat/hit_event.dart';
 import '../domain/combat/run_state.dart';
 import '../domain/combat/stage_director.dart';
+import '../domain/combat/status_effect.dart';
 import '../domain/combat/target_priority.dart';
 import '../domain/combat/target_selector.dart';
 import '../domain/combat/wave_spec.dart';
+import '../domain/synergy/element_reaction.dart';
+import '../domain/synergy/fusion_matrix.dart';
+import '../domain/synergy/fusion_models.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
 import 'aegis_hive_world.dart';
@@ -35,9 +39,6 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.autoStartWaves = true,
     this.initialLoadout = const <int, ({WeaponId weaponId, int level})>{},
   }) : _randomSeed = randomSeed,
-       damageResolver = DamageResolver(
-         random: randomSeed == null ? null : math.Random(randomSeed),
-       ),
        runStateNotifier = ValueNotifier<RunState>(
          RunState.initial(stageNumber: stageNumber),
        ),
@@ -51,7 +52,18 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
            width: ArenaConstants.worldWidth,
            height: ArenaConstants.worldHeight,
          ),
-       );
+       ) {
+    damageResolver = DamageResolver(
+      random: randomSeed == null ? null : math.Random(randomSeed),
+      reactionEngine: reactionEngine,
+    );
+    discoveryTracker = ComboDiscoveryTracker(
+      onDiscovery: (event) {
+        latestSynergyCallout.value = 'DISCOVERED: ${event.pairName}';
+      },
+    );
+    payloadDispatcher = PayloadDispatcher(discoveryTracker: discoveryTracker);
+  }
 
   /// Base deep-space background color used behind the viewport and scaffold.
   static const Color spaceBackgroundColor = Color(0xFF050814);
@@ -78,8 +90,17 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether [update] drives the 15-wave [StageDirector] automatically.
   final bool autoStartWaves;
 
-  /// Centralized combat damage & elemental status pipeline.
-  final DamageResolver damageResolver;
+  /// Layer-1 cross-element reaction evaluator.
+  final ElementReactionEngine reactionEngine = ElementReactionEngine();
+
+  /// Centralized combat damage, status-tag, and reaction pipeline.
+  late final DamageResolver damageResolver;
+
+  /// Tracks unique fusion pairs discovered during play.
+  late final ComboDiscoveryTracker discoveryTracker;
+
+  /// Layer-2 Trigger × Donated Mini-Payload dispatcher (`maxDepth = 1`).
+  late final PayloadDispatcher payloadDispatcher;
 
   /// Object pool for high-frequency weapon projectiles.
   final ProjectilePool projectilePool = ProjectilePool();
@@ -90,11 +111,20 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Reactive combat state listened to by the Flutter HUD overlay.
   final ValueNotifier<RunState> runStateNotifier;
 
+  /// Reactive latest reaction or fusion callout shown briefly in the HUD.
+  final ValueNotifier<String?> latestSynergyCallout = ValueNotifier<String?>(
+    null,
+  );
+
+  /// Revision counter bumped whenever equipped turrets or fusions change.
+  final ValueNotifier<int> loadoutRevision = ValueNotifier<int>(0);
+
   StageDirector _stageDirector;
   final List<EnemyComponent> _activeEnemies = <EnemyComponent>[];
   final Map<int, TurretComponent> _equippedTurrets = <int, TurretComponent>{};
   int _enemySequence = 0;
   double _combatElapsedSeconds = 0.0;
+  double _calloutClearTimer = 0.0;
 
   /// Current immutable [RunState] snapshot.
   RunState get runState => runStateNotifier.value;
@@ -110,8 +140,45 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   Map<int, TurretComponent> get equippedTurrets =>
       Map<int, TurretComponent>.unmodifiable(_equippedTurrets);
 
+  /// Active fusion pairs managed by [payloadDispatcher].
+  Set<WeaponPairKey> get activeFusions => payloadDispatcher.activeFusions;
+
+  /// All fusion pairs discovered so far in this session.
+  Set<WeaponPairKey> get discoveredFusions => discoveryTracker.discoveredPairs;
+
   /// Active wave director pacing spawns across Waves 1–15.
   StageDirector get stageDirector => _stageDirector;
+
+  /// Pairs of equipped dome slot indices connected by active fusions.
+  List<({int slotA, int slotB, ElementType elementA, ElementType elementB})>
+  get activeFusionSlotLinks {
+    final slots = _equippedTurrets.keys.toList()..sort();
+    final links =
+        <
+          ({int slotA, int slotB, ElementType elementA, ElementType elementB})
+        >[];
+    for (var i = 0; i < slots.length; i++) {
+      for (var j = i + 1; j < slots.length; j++) {
+        final slotA = slots[i];
+        final slotB = slots[j];
+        final tA = _equippedTurrets[slotA]!;
+        final tB = _equippedTurrets[slotB]!;
+        if (tA.definition.id == tB.definition.id) {
+          continue;
+        }
+        final key = WeaponPairKey(tA.definition.id, tB.definition.id);
+        if (payloadDispatcher.activeFusions.contains(key)) {
+          links.add((
+            slotA: slotA,
+            slotB: slotB,
+            elementA: tA.definition.element,
+            elementB: tB.definition.element,
+          ));
+        }
+      }
+    }
+    return links;
+  }
 
   @override
   Color backgroundColor() => spaceBackgroundColor;
@@ -122,6 +189,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     await super.onLoad();
     for (final entry in initialLoadout.entries) {
       equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
+    }
+    if (initialLoadout.isNotEmpty) {
+      activateAllEligibleFusions();
     }
   }
 
@@ -136,6 +206,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     final existing = _equippedTurrets[slotIndex];
     if (existing != null) {
       existing.setWeapon(definition, level: level);
+      loadoutRevision.value++;
       return existing;
     }
 
@@ -146,21 +217,69 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     );
     _equippedTurrets[slotIndex] = turret;
     world.add(turret);
+    loadoutRevision.value++;
     return turret;
   }
 
   /// Upgrades the turret in [slotIndex] by 1 level if equipped.
   void upgradeTurret(int slotIndex) {
-    _equippedTurrets[slotIndex]?.upgrade();
+    final turret = _equippedTurrets[slotIndex];
+    if (turret == null) {
+      return;
+    }
+    turret.upgrade();
+    loadoutRevision.value++;
   }
 
   /// Removes any turret mounted in [slotIndex].
   void removeTurret(int slotIndex) {
     final removed = _equippedTurrets.remove(slotIndex);
-    removed?.removeFromParent();
+    if (removed != null) {
+      removed.removeFromParent();
+      loadoutRevision.value++;
+    }
   }
 
-  /// Processes a structured [DamageRequest] against [enemy] via [DamageResolver].
+  /// Activates a Layer-2 Fusion pair between distinct weapons [a] and [b].
+  bool activateFusion(WeaponId a, WeaponId b) {
+    final added = payloadDispatcher.activateFusion(a, b);
+    if (added) {
+      loadoutRevision.value++;
+    }
+    return added;
+  }
+
+  /// Activates fusions for all distinct equipped weapon pairs at Lv.2+.
+  int activateAllEligibleFusions() {
+    final turrets = _equippedTurrets.values.toList(growable: false);
+    var activatedCount = 0;
+    for (var i = 0; i < turrets.length; i++) {
+      for (var j = i + 1; j < turrets.length; j++) {
+        final a = turrets[i];
+        final b = turrets[j];
+        if (FusionCatalog.isEligiblePair(
+          a: a.definition.id,
+          levelA: a.level,
+          b: b.definition.id,
+          levelB: b.level,
+        )) {
+          if (payloadDispatcher.activateFusion(
+            a.definition.id,
+            b.definition.id,
+          )) {
+            activatedCount++;
+          }
+        }
+      }
+    }
+    if (activatedCount > 0) {
+      loadoutRevision.value++;
+    }
+    return activatedCount;
+  }
+
+  /// Processes a structured [DamageRequest] against [enemy] via [DamageResolver],
+  /// triggering Layer-1 reactions and Layer-2 donated mini-payloads.
   HitEvent processEnemyHit(EnemyComponent enemy, DamageRequest request) {
     final hit = damageResolver.resolve(
       request: request,
@@ -172,7 +291,409 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (!enemy.isDead) {
       enemy.applyRawDamage(hit.finalDamage);
     }
+
+    for (final reaction in hit.triggeredReactions) {
+      _realizeReaction(reaction, primaryEnemy: enemy, hit: hit);
+    }
+
+    final payloadCommands = payloadDispatcher.onHitEvent(
+      hit,
+      elapsedTimeSeconds: _combatElapsedSeconds,
+    );
+    for (final command in payloadCommands) {
+      _realizePayloadCommand(command, primaryEnemy: enemy);
+    }
+
     return hit;
+  }
+
+  void _realizeReaction(
+    ElementReactionTrigger reaction, {
+    required EnemyComponent primaryEnemy,
+    required HitEvent hit,
+  }) {
+    _setSynergyCallout(reaction.spec.displayName);
+
+    final origin = Vector2(reaction.x, reaction.y);
+    final accent = colorForElement(reaction.spec.elementB);
+    world.add(
+      ShockwaveRingComponent(
+        center: origin,
+        color: accent,
+        startRadius: 10.0,
+        endRadius: reaction.spec.aoeRadius,
+        durationSeconds: 0.28,
+        strokeWidth: 3.4,
+      ),
+    );
+    particlePool.spawnBurst(
+      world,
+      origin: origin,
+      color: accent,
+      count: 7,
+      speed: 140.0,
+    );
+
+    if (reaction.spec.knockback > 0 && !primaryEnemy.isDead) {
+      primaryEnemy.applyKnockback(reaction.spec.knockback);
+    }
+
+    final radiusSq = reaction.spec.aoeRadius * reaction.spec.aoeRadius;
+    for (final other in List<EnemyComponent>.of(_activeEnemies)) {
+      if (!other.isMounted || other.isDead) {
+        continue;
+      }
+      if (other.position.distanceToSquared(origin) > radiusSq) {
+        continue;
+      }
+      if (reaction.spec.pullStrength > 0) {
+        other.applyPullTowards(origin, reaction.spec.pullStrength, 0.20);
+      }
+      if (other.enemyId != primaryEnemy.enemyId) {
+        other.applyHit(
+          DamageRequest(
+            targetEnemyId: other.enemyId,
+            baseDamage: reaction.bonusDamage * 0.70,
+            element: reaction.spec.elementB,
+            applyElementStatus: false,
+            isReactionDamage: true,
+            recursionDepth: hit.recursionDepth,
+            targetX: other.position.x,
+            targetY: other.position.y,
+          ),
+        );
+      }
+    }
+  }
+
+  void _realizePayloadCommand(
+    PayloadSpawnCommand command, {
+    required EnemyComponent primaryEnemy,
+  }) {
+    final directional = FusionCatalog.directionalFor(
+      command.triggerWeapon,
+      command.payloadWeapon,
+    );
+    _setSynergyCallout('FUSION: ${directional.name}');
+
+    final origin = Vector2(command.originX, command.originY);
+    final partnerDef = WeaponCatalog.definitionFor(command.payloadWeapon);
+    final elementColor = colorForElement(partnerDef.element);
+
+    switch (command.payloadType) {
+      case MiniPayloadType.shrapnelBurst:
+        world.add(
+          HazardZoneComponent(
+            kind: HazardZoneKind.shrapnelMine,
+            center: origin,
+            element: partnerDef.element,
+            sourceWeaponId: command.payloadWeapon,
+            radius: 44.0,
+            damage: command.damage,
+            durationSeconds: 2.2,
+            statusDurationSeconds: 2.5,
+            statusPotency: 1.0,
+            recursionDepth: command.recursionDepth,
+          ),
+        );
+
+      case MiniPayloadType.miniRailSlug:
+        final end = Vector2(origin.x, math.max(0.0, origin.y - 260.0));
+        world.add(
+          BeamPolylineVfxComponent(
+            points: <Vector2>[origin, end],
+            color: elementColor,
+            strokeWidth: 2.8,
+            durationSeconds: 0.16,
+          ),
+        );
+        _damageEnemiesInRadius(
+          origin: origin,
+          radius: 52.0,
+          command: command,
+          statusTag: partnerDef.statusTag,
+        );
+
+      case MiniPayloadType.emberSaw:
+        final dir = Vector2(0.75, -0.66)..normalize();
+        final saw = projectilePool.acquire()
+          ..configure(
+            pool: projectilePool,
+            kind: ProjectileKind.sawblade,
+            element: partnerDef.element,
+            sourceWeaponId: command.payloadWeapon,
+            statusTag: partnerDef.statusTag,
+            startPosition: origin,
+            velocity: dir * 290.0,
+            speed: 290.0,
+            damage: command.damage,
+            critChance: 0.10,
+            critMultiplier: 1.6,
+            statusDuration: 2.5,
+            statusPotency: 8.0,
+            hitRadius: 9.0,
+            areaRadius: 28.0,
+            bouncesRemaining: 2,
+            recursionDepth: command.recursionDepth,
+            lifetimeSeconds: 2.0,
+          );
+        world.add(saw);
+
+      case MiniPayloadType.microMissile:
+        final target = _nearestOtherEnemy(
+          from: origin,
+          excludeId: primaryEnemy.enemyId,
+          maxRadius: 220.0,
+        );
+        final dir = target != null
+            ? (target.position - origin).normalized()
+            : Vector2(0, -1);
+        final missile = projectilePool.acquire()
+          ..configure(
+            pool: projectilePool,
+            kind: ProjectileKind.missile,
+            element: partnerDef.element,
+            sourceWeaponId: command.payloadWeapon,
+            statusTag: partnerDef.statusTag,
+            startPosition: origin,
+            velocity: dir * 320.0,
+            speed: 320.0,
+            damage: command.damage,
+            critChance: 0.10,
+            critMultiplier: 1.6,
+            statusDuration: 2.5,
+            statusPotency: 8.0,
+            hitRadius: 6.0,
+            areaRadius: 42.0,
+            specialPower: 1.5,
+            targetEnemy: target ?? primaryEnemy,
+            recursionDepth: command.recursionDepth,
+            lifetimeSeconds: 2.0,
+          );
+        world.add(missile);
+
+      case MiniPayloadType.arcSpark:
+        final jumpTarget =
+            _nearestOtherEnemy(
+              from: origin,
+              excludeId: primaryEnemy.enemyId,
+              maxRadius: 150.0,
+            ) ??
+            (!primaryEnemy.isDead ? primaryEnemy : null);
+        if (jumpTarget != null && jumpTarget.isMounted && !jumpTarget.isDead) {
+          world.add(
+            BeamPolylineVfxComponent(
+              points: <Vector2>[origin, jumpTarget.position.clone()],
+              color: elementColor,
+              strokeWidth: 2.4,
+              durationSeconds: 0.16,
+            ),
+          );
+          jumpTarget.applyHit(
+            DamageRequest(
+              targetEnemyId: jumpTarget.enemyId,
+              baseDamage: command.damage,
+              element: partnerDef.element,
+              sourceWeaponId: command.payloadWeapon,
+              appliedStatusTag: partnerDef.statusTag,
+              statusDurationSeconds: 2.5,
+              statusPotency: 1.15,
+              recursionDepth: command.recursionDepth,
+              targetX: jumpTarget.position.x,
+              targetY: jumpTarget.position.y,
+            ),
+          );
+        }
+
+      case MiniPayloadType.miniSkyBolt:
+        world.add(
+          BeamPolylineVfxComponent(
+            points: <Vector2>[Vector2(origin.x, 0), origin],
+            color: elementColor,
+            strokeWidth: 3.0,
+            durationSeconds: 0.18,
+          ),
+        );
+        world.add(
+          ShockwaveRingComponent(
+            center: origin,
+            color: elementColor,
+            startRadius: 6.0,
+            endRadius: 44.0,
+            durationSeconds: 0.22,
+          ),
+        );
+        _damageEnemiesInRadius(
+          origin: origin,
+          radius: 44.0,
+          command: command,
+          statusTag: partnerDef.statusTag,
+        );
+
+      case MiniPayloadType.splitLaserRay:
+        final splitTarget =
+            _nearestOtherEnemy(
+              from: origin,
+              excludeId: primaryEnemy.enemyId,
+              maxRadius: 150.0,
+            ) ??
+            (!primaryEnemy.isDead ? primaryEnemy : null);
+        if (splitTarget != null &&
+            splitTarget.isMounted &&
+            !splitTarget.isDead) {
+          world.add(
+            BeamPolylineVfxComponent(
+              points: <Vector2>[origin, splitTarget.position.clone()],
+              color: elementColor,
+              strokeWidth: 2.2,
+              durationSeconds: 0.16,
+            ),
+          );
+          splitTarget.applyHit(
+            DamageRequest(
+              targetEnemyId: splitTarget.enemyId,
+              baseDamage: command.damage,
+              element: partnerDef.element,
+              sourceWeaponId: command.payloadWeapon,
+              appliedStatusTag: partnerDef.statusTag,
+              statusDurationSeconds: 2.5,
+              statusPotency: 1.2,
+              recursionDepth: command.recursionDepth,
+              targetX: splitTarget.position.x,
+              targetY: splitTarget.position.y,
+            ),
+          );
+        }
+
+      case MiniPayloadType.searingPulse:
+        world.add(
+          ShockwaveRingComponent(
+            center: origin,
+            color: elementColor,
+            startRadius: 8.0,
+            endRadius: 50.0,
+            durationSeconds: 0.22,
+          ),
+        );
+        _damageEnemiesInRadius(
+          origin: origin,
+          radius: 50.0,
+          command: command,
+          statusTag: partnerDef.statusTag,
+          critChance: 0.35,
+        );
+
+      case MiniPayloadType.seekerWasp:
+        final target =
+            _nearestOtherEnemy(
+              from: origin,
+              excludeId: primaryEnemy.enemyId,
+              maxRadius: 240.0,
+            ) ??
+            (!primaryEnemy.isDead ? primaryEnemy : null);
+        final dir = target != null
+            ? (target.position - origin).normalized()
+            : Vector2(0, -1);
+        final wasp = projectilePool.acquire()
+          ..configure(
+            pool: projectilePool,
+            kind: ProjectileKind.wasp,
+            element: partnerDef.element,
+            sourceWeaponId: command.payloadWeapon,
+            statusTag: partnerDef.statusTag,
+            startPosition: origin,
+            velocity: dir * 280.0,
+            speed: 280.0,
+            damage: command.damage,
+            critChance: 0.12,
+            critMultiplier: 1.6,
+            statusDuration: 2.2,
+            statusPotency: 1.0,
+            hitRadius: 5.0,
+            canSplit: false,
+            targetEnemy: target,
+            recursionDepth: command.recursionDepth,
+            lifetimeSeconds: 2.5,
+          );
+        world.add(wasp);
+
+      case MiniPayloadType.microVortex:
+        world.add(
+          HazardZoneComponent(
+            kind: HazardZoneKind.gravityWell,
+            center: origin,
+            element: partnerDef.element,
+            sourceWeaponId: command.payloadWeapon,
+            radius: 48.0,
+            damage: command.damage * 0.45,
+            durationSeconds: 1.6,
+            tickIntervalSeconds: 0.40,
+            statusDurationSeconds: 2.0,
+            statusPotency: 1.0,
+            pullStrength: 85.0,
+            recursionDepth: command.recursionDepth,
+          ),
+        );
+    }
+  }
+
+  void _damageEnemiesInRadius({
+    required Vector2 origin,
+    required double radius,
+    required PayloadSpawnCommand command,
+    required StatusTag statusTag,
+    double critChance = 0.12,
+  }) {
+    final radiusSq = radius * radius;
+    for (final enemy in List<EnemyComponent>.of(_activeEnemies)) {
+      if (!enemy.isMounted || enemy.isDead) {
+        continue;
+      }
+      final combined = radius + enemy.stats.radius;
+      if (enemy.position.distanceToSquared(origin) <=
+          math.max(radiusSq, combined * combined * 0.65)) {
+        enemy.applyHit(
+          DamageRequest(
+            targetEnemyId: enemy.enemyId,
+            baseDamage: command.damage,
+            element: command.element,
+            sourceWeaponId: command.payloadWeapon,
+            critChance: critChance,
+            appliedStatusTag: statusTag,
+            statusDurationSeconds: 2.5,
+            statusPotency: 1.0,
+            recursionDepth: command.recursionDepth,
+            targetX: enemy.position.x,
+            targetY: enemy.position.y,
+          ),
+        );
+      }
+    }
+  }
+
+  EnemyComponent? _nearestOtherEnemy({
+    required Vector2 from,
+    required String excludeId,
+    required double maxRadius,
+  }) {
+    EnemyComponent? best;
+    var bestDistSq = maxRadius * maxRadius;
+    for (final enemy in _activeEnemies) {
+      if (!enemy.isMounted || enemy.isDead || enemy.enemyId == excludeId) {
+        continue;
+      }
+      final distSq = enemy.position.distanceToSquared(from);
+      if (distSq <= bestDistSq) {
+        bestDistSq = distSq;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  void _setSynergyCallout(String message) {
+    latestSynergyCallout.value = message;
+    _calloutClearTimer = 2.0;
   }
 
   /// Spawns an enemy of [archetype] into [world] and tracks it in [activeEnemies].
@@ -254,6 +775,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Handles an enemy killed by Guardian/turret damage.
   void onEnemyDefeated(EnemyComponent enemy) {
     _activeEnemies.remove(enemy);
+    reactionEngine.clearEnemy(enemy.enemyId);
     runStateNotifier.value = runState.recordEnemyKill(
       enemyId: enemy.enemyId,
       xp: enemy.stats.xpReward,
@@ -264,6 +786,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Handles an enemy colliding with the Fortress Dome arc.
   void onEnemyReachedDome(EnemyComponent enemy) {
     _activeEnemies.remove(enemy);
+    reactionEngine.clearEnemy(enemy.enemyId);
     var nextState = runState;
     if (nextState.forcedTargetEnemyId == enemy.enemyId) {
       nextState = nextState.setForcedTarget(null);
@@ -296,6 +819,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
     _enemySequence = 0;
     _combatElapsedSeconds = 0.0;
+    _calloutClearTimer = 0.0;
+    reactionEngine.reset();
+    payloadDispatcher.resetCooldowns();
+    latestSynergyCallout.value = null;
+
     _stageDirector = StageDirector(
       waves: StageWaveCatalog.buildStageWaves(stageNumber: stageNumber),
       seed: _randomSeed,
@@ -306,6 +834,14 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   @override
   void update(double dt) {
     super.update(dt);
+    if (_calloutClearTimer > 0) {
+      _calloutClearTimer -= dt;
+      if (_calloutClearTimer <= 0) {
+        _calloutClearTimer = 0.0;
+        latestSynergyCallout.value = null;
+      }
+    }
+
     if (runState.status != RunStatus.active) {
       return;
     }
@@ -342,6 +878,8 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void onRemove() {
     projectilePool.clear();
     particlePool.clear();
+    latestSynergyCallout.dispose();
+    loadoutRevision.dispose();
     runStateNotifier.dispose();
     super.onRemove();
   }

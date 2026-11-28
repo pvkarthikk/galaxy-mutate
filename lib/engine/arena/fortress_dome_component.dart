@@ -146,6 +146,17 @@ class FortressDomeComponent extends PositionComponent
     ..style = PaintingStyle.stroke
     ..strokeWidth = 1.8;
 
+  final Paint _tetherGlowPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 6.0
+    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+
+  final Paint _tetherRailPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 1.3;
+
   final TextPainter _dangerLabelPainter = TextPainter(
     text: const TextSpan(
       text: 'DANGER LINE',
@@ -247,6 +258,9 @@ class FortressDomeComponent extends PositionComponent
     canvas.drawCircle(guardianOffset, 20.0, _mountFillPaint);
     canvas.drawCircle(guardianOffset, 20.0, _hubRingPaint);
 
+    // Active Fusion Tether Links (===) along the dome turret arc.
+    _renderFusionTethers(canvas);
+
     // 4 Positional turret mounts (T1/T4 flanks, T2/T3 inner).
     for (var i = 0; i < _turretMountPositions.length; i++) {
       final pos = _turretMountPositions[i];
@@ -313,5 +327,48 @@ class FortressDomeComponent extends PositionComponent
       return const Color(0xFFFBBF24);
     }
     return const Color(0xFFFB7185);
+  }
+
+  void _renderFusionTethers(Canvas canvas) {
+    final links = game.activeFusionSlotLinks;
+    if (links.isEmpty) {
+      return;
+    }
+
+    final pulse = 0.60 + 0.35 * math.sin(_pulseTime * 5.0);
+    for (final link in links) {
+      final angleA = ArenaConstants.turretSlotAngles[link.slotA];
+      final angleB = ArenaConstants.turretSlotAngles[link.slotB];
+      final startAngle = -math.pi / 2 + math.min(angleA, angleB);
+      final sweepAngle = (angleB - angleA).abs();
+      final color = Color.lerp(
+        AegisHiveGame.colorForElement(link.elementA),
+        AegisHiveGame.colorForElement(link.elementB),
+        0.5,
+      )!;
+
+      _tetherGlowPaint.color = color.withValues(alpha: pulse * 0.45);
+      _tetherRailPaint.color = const Color(0xFFFFE58F).withValues(alpha: pulse);
+
+      final midRect = Rect.fromCircle(
+        center: _domeCenter,
+        radius: ArenaConstants.turretMountRadius,
+      );
+      canvas.drawArc(midRect, startAngle, sweepAngle, false, _tetherGlowPaint);
+
+      for (final offset in const <double>[-4.0, 0.0, 4.0]) {
+        final railRect = Rect.fromCircle(
+          center: _domeCenter,
+          radius: ArenaConstants.turretMountRadius + offset,
+        );
+        canvas.drawArc(
+          railRect,
+          startAngle,
+          sweepAngle,
+          false,
+          _tetherRailPaint,
+        );
+      }
+    }
   }
 }

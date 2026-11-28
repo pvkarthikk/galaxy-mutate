@@ -1,6 +1,7 @@
 import 'package:flame/game.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/weapons/weapon_id.dart';
 import '../engine/aegis_hive_game.dart';
 import 'combat_phase1_overlay.dart';
 
@@ -12,6 +13,15 @@ class AegisHiveApp extends StatelessWidget {
   /// Factory used to create the hosted [AegisHiveGame] instance.
   final AegisHiveGame Function()? gameFactory;
 
+  static AegisHiveGame _defaultShowcaseGame() {
+    return AegisHiveGame(
+      initialLoadout: const <int, ({WeaponId weaponId, int level})>{
+        1: (weaponId: WeaponId.aeroShotgun, level: 2),
+        2: (weaponId: WeaponId.teslaCoil, level: 2),
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -21,7 +31,7 @@ class AegisHiveApp extends StatelessWidget {
       home: Scaffold(
         backgroundColor: AegisHiveGame.spaceBackgroundColor,
         body: GameWidget<AegisHiveGame>.controlled(
-          gameFactory: gameFactory ?? AegisHiveGame.new,
+          gameFactory: gameFactory ?? _defaultShowcaseGame,
           overlayBuilderMap:
               <String, Widget Function(BuildContext, AegisHiveGame)>{
                 'hud': (context, game) => CombatPhase1Overlay(game: game),

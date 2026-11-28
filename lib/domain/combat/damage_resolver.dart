@@ -1,12 +1,14 @@
 import 'dart:math' as math;
 
+import '../synergy/element_reaction.dart';
 import 'hit_event.dart';
 import 'status_effect.dart';
 
-/// Centralized damage calculation and elemental status-tag pipeline.
+/// Centralized damage calculation, status-tag, and reaction pipeline.
 class DamageResolver {
-  /// Creates a [DamageResolver] with optional deterministic [random].
-  DamageResolver({math.Random? random}) : _random = random ?? math.Random();
+  /// Creates a [DamageResolver] with optional [random] and [reactionEngine].
+  DamageResolver({math.Random? random, this.reactionEngine})
+    : _random = random ?? math.Random();
 
   /// Bonus crit probability granted by [StatusTag.marked].
   static const double markedCritBonus = 0.20;
@@ -19,8 +21,11 @@ class DamageResolver {
 
   final math.Random _random;
 
+  /// Optional Layer-1 reaction evaluator invoked for non-reaction hits.
+  final ElementReactionEngine? reactionEngine;
+
   /// Resolves [request] against [targetCurrentHp] and [targetStatuses],
-  /// updating [targetStatuses] and returning a structured [HitEvent].
+  /// evaluates cross-element reactions, applies status tags, and emits [HitEvent].
   HitEvent resolve({
     required DamageRequest request,
     required double targetCurrentHp,
@@ -55,6 +60,22 @@ class DamageResolver {
       damage *= fracturedDamageMultiplier;
     }
 
+    var triggeredReactions = const <ElementReactionTrigger>[];
+    if (!request.isReactionDamage && reactionEngine != null && damage > 0) {
+      triggeredReactions = reactionEngine!.evaluate(
+        enemyId: request.targetEnemyId,
+        incomingElement: request.element,
+        existingStatuses: targetStatuses,
+        baseHitDamage: damage,
+        elapsedTimeSeconds: elapsedTimeSeconds,
+        x: request.targetX,
+        y: request.targetY,
+      );
+      for (final reaction in triggeredReactions) {
+        damage += reaction.bonusDamage;
+      }
+    }
+
     StatusTag? appliedTag;
     if (request.applyElementStatus && !request.isReactionDamage) {
       appliedTag =
@@ -85,6 +106,7 @@ class DamageResolver {
       recursionDepth: request.recursionDepth,
       targetX: request.targetX,
       targetY: request.targetY,
+      triggeredReactions: triggeredReactions,
     );
   }
 }

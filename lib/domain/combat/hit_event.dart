@@ -1,3 +1,4 @@
+import '../synergy/element_reaction.dart';
 import '../weapons/weapon_id.dart';
 import 'element_type.dart';
 import 'status_effect.dart';
@@ -81,6 +82,7 @@ class HitEvent {
     required this.recursionDepth,
     required this.targetX,
     required this.targetY,
+    this.triggeredReactions = const <ElementReactionTrigger>[],
   });
 
   /// Identifier of the enemy struck.
@@ -95,7 +97,7 @@ class HitEvent {
   /// Base incoming damage before modifiers.
   final double rawDamage;
 
-  /// Final resolved damage after crits and status modifiers.
+  /// Final resolved damage after crits, status modifiers, and reactions.
   final double finalDamage;
 
   /// Whether the hit rolled a critical strike.
@@ -118,4 +120,7 @@ class HitEvent {
 
   /// World Y coordinate of the impact.
   final double targetY;
+
+  /// Layer-1 Element Reactions triggered by this hit.
+  final List<ElementReactionTrigger> triggeredReactions;
 }

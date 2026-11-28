@@ -25,7 +25,11 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
   - `lib/domain/combat/`: `StatusTag` (`Burning`, `Shocked`, `Pulled`, `Marked`, `Fractured`), `EnemyStatusContainer`, `DamageRequest`, `HitEvent`, and centralized `DamageResolver`
   - `lib/engine/`: `ObjectPool`, `ProjectilePool` (`WeaponProjectileComponent`), `ParticlePool` (`SparkParticleComponent`), `BeamPolylineVfxComponent`, `ShockwaveRingComponent`, `HazardZoneComponent` (`shrapnelMine`, `napalmZone`, `gravityWell`), and `TurretComponent` supporting all 10 weapons on dome sockets `T1..T4`
   - Verification Gate: `WeaponCatalog` & `DamageResolver` unit tests plus 10-weapon `flame_test` suite verifying every weapon mounts, fires, deals damage, and applies its elemental tag
-- [ ] **Phase 3: 2-Layer "All Combos" Synergy Engine (10 Reactions + 45 Pairwise Fusions)**
+- [x] **Phase 3: 2-Layer "All Combos" Synergy Engine (10 Reactions + 45 Pairwise Fusions)**
+  - Layer 1 (`lib/domain/synergy/element_reaction.dart`): `ElementReactionCatalog` & `ElementReactionEngine` covering all 10 cross-element reactions (`Shrapnel Blast`, `Magnetized Rounds`, `Fracture Prism`, `Slingshot Orbit`, `Plasma Overload`, `Solar Collapse`, `Meltdown`, `Ionized Conduit`, `EMP Singularity`, `Event Horizon`) with per-enemy cooldowns and reaction-damage recursion guard
+  - Layer 2 (`lib/domain/synergy/fusion_models.dart`, `fusion_matrix.dart`): `FusionCatalog` with 10 declarative `TriggerEventType`s × 10 `MiniPayloadType`s across all 45 pairs / 90 directional combos, `PayloadDispatcher` (`maxDepth = 1`, rate-limited), and `ComboDiscoveryTracker`
+  - Visual & Interactive Wiring (`lib/engine/`, `lib/ui/`): Triple-rail glowing `===` energy tethers along dome arc in `FortressDomeComponent`, live donated mini-payload realization in `AegisHiveGame`, synergy callout pill, and 4-slot turret picker/upgrader in `CombatPhase1Overlay`
+  - Verification Gate: Exhaustive unit tests across all 10 reactions & all 45 pairs / 90 directional combos, `flame_test` live reaction/fusion/tether tests, UI slot selector tests, `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `flutter build apk --debug`
 - [ ] **Phase 4: Configurable 2-Axis Hive Evolution Engine (Damage + Behavioral Mutations)**
 - [ ] **Phase 5: Roguelike Card Draft, Anti-RNG Counter Slot & Combat HUD**
 - [ ] **Phase 6: Local Persistence, 0–2 Run Progression & Combo Codex**

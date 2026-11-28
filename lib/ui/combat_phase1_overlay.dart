@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/combat/run_state.dart';
+import '../domain/weapons/weapon_catalog.dart';
 import '../engine/aegis_hive_game.dart';
 
-/// Minimal Phase 1 HUD overlay displaying wave, dome vitals, and target mode.
+/// Playable combat HUD overlay displaying wave, vitals, synergy callouts,
+/// 4-slot turret selector, and target mode.
 class CombatPhase1Overlay extends StatelessWidget {
   /// Creates a [CombatPhase1Overlay] bound to [game].
   const CombatPhase1Overlay({super.key, required this.game});
@@ -27,7 +29,28 @@ class CombatPhase1Overlay extends StatelessWidget {
                 child: Column(
                   children: [
                     _TopStatusBar(state: state),
+                    const SizedBox(height: 6.0),
+                    ValueListenableBuilder<String?>(
+                      valueListenable: game.latestSynergyCallout,
+                      builder: (context, callout, _) {
+                        if (callout == null) {
+                          return const SizedBox.shrink();
+                        }
+                        return _SynergyCalloutPill(label: callout);
+                      },
+                    ),
                     const Spacer(),
+                    ValueListenableBuilder<int>(
+                      valueListenable: game.loadoutRevision,
+                      builder: (context, _, _) {
+                        return _TurretSlotStrip(
+                          game: game,
+                          onSelectSlot: (slot) =>
+                              _openWeaponPicker(context, slot),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 6.0),
                     _BottomControlBar(
                       state: state,
                       onCyclePriority: game.cycleTargetPriority,
@@ -42,6 +65,188 @@ class CombatPhase1Overlay extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  Future<void> _openWeaponPicker(BuildContext context, int slotIndex) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0A1328),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18.0)),
+      ),
+      builder: (sheetContext) {
+        final equipped = game.equippedTurrets[slotIndex];
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(14.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'TURRET SLOT T${slotIndex + 1}',
+                      style: const TextStyle(
+                        color: Color(0xFFE6F1FF),
+                        fontSize: 15.0,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (equipped != null && equipped.level < 5)
+                      FilledButton.tonal(
+                        onPressed: () {
+                          game.upgradeTurret(slotIndex);
+                          game.activateAllEligibleFusions();
+                          Navigator.of(sheetContext).pop();
+                        },
+                        child: Text('UPGRADE -> Lv.${equipped.level + 1}'),
+                      ),
+                    if (equipped != null) ...[
+                      const SizedBox(width: 6.0),
+                      OutlinedButton(
+                        onPressed: () {
+                          game.removeTurret(slotIndex);
+                          Navigator.of(sheetContext).pop();
+                        },
+                        child: const Text('CLEAR'),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 10.0),
+                Wrap(
+                  spacing: 8.0,
+                  runSpacing: 8.0,
+                  children: WeaponCatalog.all
+                      .map((WeaponDefinition def) {
+                        final accent = AegisHiveGame.colorForElement(
+                          def.element,
+                        );
+                        final isSelected = equipped?.definition.id == def.id;
+                        return ActionChip(
+                          avatar: CircleAvatar(
+                            backgroundColor: accent,
+                            child: Text(
+                              def.shortCode,
+                              style: const TextStyle(
+                                color: Color(0xFF050814),
+                                fontSize: 10.0,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          label: Text(
+                            def.displayName,
+                            style: TextStyle(
+                              color: isSelected
+                                  ? const Color(0xFFFFD166)
+                                  : const Color(0xFFE6F1FF),
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          backgroundColor: const Color(0xFF102042),
+                          side: BorderSide(
+                            color: isSelected
+                                ? const Color(0xFFFFD166)
+                                : accent,
+                          ),
+                          onPressed: () {
+                            final nextLevel = equipped?.level ?? 2;
+                            game.equipTurret(
+                              slotIndex,
+                              def.id,
+                              level: nextLevel,
+                            );
+                            game.activateAllEligibleFusions();
+                            Navigator.of(sheetContext).pop();
+                          },
+                        );
+                      })
+                      .toList(growable: false),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SynergyCalloutPill extends StatelessWidget {
+  const _SynergyCalloutPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
+      decoration: BoxDecoration(
+        color: const Color(0xDD1A1438),
+        borderRadius: BorderRadius.circular(14.0),
+        border: Border.all(color: const Color(0xAAFFD166)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Color(0xFFFFD166),
+          fontSize: 11.0,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+        ),
+      ),
+    );
+  }
+}
+
+class _TurretSlotStrip extends StatelessWidget {
+  const _TurretSlotStrip({required this.game, required this.onSelectSlot});
+
+  final AegisHiveGame game;
+  final ValueChanged<int> onSelectSlot;
+
+  @override
+  Widget build(BuildContext context) {
+    final turrets = game.equippedTurrets;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List<Widget>.generate(4, (slot) {
+        final turret = turrets[slot];
+        final accent = turret == null
+            ? const Color(0xFF475569)
+            : AegisHiveGame.colorForElement(turret.definition.element);
+        final label = turret == null
+            ? 'T${slot + 1}'
+            : '${turret.definition.shortCode} Lv.${turret.level}';
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3.0),
+          child: OutlinedButton(
+            onPressed: () => onSelectSlot(slot),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: const Color(0xCC0A1328),
+              foregroundColor: accent,
+              side: BorderSide(color: accent.withValues(alpha: 0.85)),
+              minimumSize: const Size(64.0, 32.0),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8.0,
+                vertical: 4.0,
+              ),
+            ),
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.0,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        );
+      }),
     );
   }
 }
