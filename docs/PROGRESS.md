@@ -20,7 +20,11 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
   - `lib/engine/entities/`: `EnemyComponent` (distinct geometric silhouettes, hit flash, HP bar, tap-to-focus ring), `GuardianWeaponComponent`, and `GuardianProjectileComponent`
   - `lib/ui/combat_phase1_overlay.dart`: Wave/vitals top bar, `TARGET` priority cycler, Force Focus badge, and Victory/Defeat restart modal
   - Verification Gate: Pure Dart tests for targeting, dome geometry, `RunState`, and 15-wave progression; `flame_test` combat arena suite; UI HUD widget test; `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `flutter build apk --debug`
-- [ ] **Phase 2: 10-Weapon Arsenal & Elemental Tagging Pipeline**
+- [x] **Phase 2: 10-Weapon Arsenal & Elemental Tagging Pipeline**
+  - `lib/domain/weapons/`: `WeaponId`, `WeaponDeliveryKind`, and `WeaponCatalog` with Lv.1–Lv.5 stat curves across all 10 weapons (2 per element across Kinetic, Thermal, Electric, Energy, Swarm/Control)
+  - `lib/domain/combat/`: `StatusTag` (`Burning`, `Shocked`, `Pulled`, `Marked`, `Fractured`), `EnemyStatusContainer`, `DamageRequest`, `HitEvent`, and centralized `DamageResolver`
+  - `lib/engine/`: `ObjectPool`, `ProjectilePool` (`WeaponProjectileComponent`), `ParticlePool` (`SparkParticleComponent`), `BeamPolylineVfxComponent`, `ShockwaveRingComponent`, `HazardZoneComponent` (`shrapnelMine`, `napalmZone`, `gravityWell`), and `TurretComponent` supporting all 10 weapons on dome sockets `T1..T4`
+  - Verification Gate: `WeaponCatalog` & `DamageResolver` unit tests plus 10-weapon `flame_test` suite verifying every weapon mounts, fires, deals damage, and applies its elemental tag
 - [ ] **Phase 3: 2-Layer "All Combos" Synergy Engine (10 Reactions + 45 Pairwise Fusions)**
 - [ ] **Phase 4: Configurable 2-Axis Hive Evolution Engine (Damage + Behavioral Mutations)**
 - [ ] **Phase 5: Roguelike Card Draft, Anti-RNG Counter Slot & Combat HUD**

@@ -5,6 +5,7 @@ import 'package:flutter/painting.dart';
 
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/element_type.dart';
+import '../../domain/combat/hit_event.dart';
 import '../../domain/combat/run_state.dart';
 import '../aegis_hive_game.dart';
 import 'enemy_component.dart';
@@ -82,7 +83,16 @@ class GuardianProjectileComponent extends PositionComponent
       final combinedRadius = hitRadius + enemy.stats.radius;
       if (enemy.position.distanceToSquared(position) <=
           combinedRadius * combinedRadius) {
-        enemy.takeDamage(damage);
+        enemy.applyHit(
+          DamageRequest(
+            targetEnemyId: enemy.enemyId,
+            baseDamage: damage,
+            element: element,
+            applyElementStatus: false,
+            targetX: enemy.position.x,
+            targetY: enemy.position.y,
+          ),
+        );
         removeFromParent();
         return;
       }

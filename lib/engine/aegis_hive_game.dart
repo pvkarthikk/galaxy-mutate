@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flame/components.dart';
@@ -5,15 +6,25 @@ import 'package:flame/game.dart';
 import 'package:flutter/foundation.dart';
 
 import '../domain/arena_constants.dart';
+import '../domain/combat/damage_resolver.dart';
+import '../domain/combat/element_type.dart';
 import '../domain/combat/enemy_archetype.dart';
+import '../domain/combat/hit_event.dart';
 import '../domain/combat/run_state.dart';
 import '../domain/combat/stage_director.dart';
 import '../domain/combat/target_priority.dart';
 import '../domain/combat/target_selector.dart';
 import '../domain/combat/wave_spec.dart';
+import '../domain/weapons/weapon_catalog.dart';
+import '../domain/weapons/weapon_id.dart';
 import 'aegis_hive_world.dart';
 import 'entities/enemy_component.dart';
 import 'entities/guardian_projectile_component.dart';
+import 'vfx/beam_vfx_component.dart';
+import 'vfx/hazard_zone_component.dart';
+import 'vfx/pooled_particle_component.dart';
+import 'vfx/pooled_projectile_component.dart';
+import 'weapons/turret_component.dart';
 
 /// Root Flame game for Aegis Hive running on a fixed 450x800 portrait arena.
 class AegisHiveGame extends FlameGame<AegisHiveWorld> {
@@ -22,7 +33,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.stageNumber = 1,
     int? randomSeed,
     this.autoStartWaves = true,
+    this.initialLoadout = const <int, ({WeaponId weaponId, int level})>{},
   }) : _randomSeed = randomSeed,
+       damageResolver = DamageResolver(
+         random: randomSeed == null ? null : math.Random(randomSeed),
+       ),
        runStateNotifier = ValueNotifier<RunState>(
          RunState.initial(stageNumber: stageNumber),
        ),
@@ -41,27 +56,59 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Base deep-space background color used behind the viewport and scaffold.
   static const Color spaceBackgroundColor = Color(0xFF050814);
 
+  /// Canonical neon accent colors for each [ElementType].
+  static Color colorForElement(ElementType element) {
+    return switch (element) {
+      ElementType.kinetic => const Color(0xFF93C5FD),
+      ElementType.thermal => const Color(0xFFFF7B54),
+      ElementType.electric => const Color(0xFF38BDF8),
+      ElementType.energy => const Color(0xFFF472B6),
+      ElementType.swarmControl => const Color(0xFFA78BFA),
+    };
+  }
+
   /// 1-based stage index for wave scaling.
   final int stageNumber;
 
   final int? _randomSeed;
 
+  /// Optional initial turret loadout equipped during [onLoad].
+  final Map<int, ({WeaponId weaponId, int level})> initialLoadout;
+
   /// Whether [update] drives the 15-wave [StageDirector] automatically.
   final bool autoStartWaves;
+
+  /// Centralized combat damage & elemental status pipeline.
+  final DamageResolver damageResolver;
+
+  /// Object pool for high-frequency weapon projectiles.
+  final ProjectilePool projectilePool = ProjectilePool();
+
+  /// Object pool for spark particles.
+  final ParticlePool particlePool = ParticlePool();
 
   /// Reactive combat state listened to by the Flutter HUD overlay.
   final ValueNotifier<RunState> runStateNotifier;
 
   StageDirector _stageDirector;
   final List<EnemyComponent> _activeEnemies = <EnemyComponent>[];
+  final Map<int, TurretComponent> _equippedTurrets = <int, TurretComponent>{};
   int _enemySequence = 0;
+  double _combatElapsedSeconds = 0.0;
 
   /// Current immutable [RunState] snapshot.
   RunState get runState => runStateNotifier.value;
 
+  /// Elapsed active combat time in seconds.
+  double get combatElapsedSeconds => _combatElapsedSeconds;
+
   /// Read-only view of currently active enemies in the world.
   List<EnemyComponent> get activeEnemies =>
       List<EnemyComponent>.unmodifiable(_activeEnemies);
+
+  /// Read-only view of mounted turrets indexed by dome slot (`0..3`).
+  Map<int, TurretComponent> get equippedTurrets =>
+      Map<int, TurretComponent>.unmodifiable(_equippedTurrets);
 
   /// Active wave director pacing spawns across Waves 1–15.
   StageDirector get stageDirector => _stageDirector;
@@ -73,6 +120,59 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   Future<void> onLoad() async {
     camera.viewfinder.anchor = Anchor.topLeft;
     await super.onLoad();
+    for (final entry in initialLoadout.entries) {
+      equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
+    }
+  }
+
+  /// Equips or replaces the weapon turret in dome slot [slotIndex] (`0..3`).
+  TurretComponent equipTurret(
+    int slotIndex,
+    WeaponId weaponId, {
+    int level = 1,
+  }) {
+    RangeError.checkValueInInterval(slotIndex, 0, 3, 'slotIndex');
+    final definition = WeaponCatalog.definitionFor(weaponId);
+    final existing = _equippedTurrets[slotIndex];
+    if (existing != null) {
+      existing.setWeapon(definition, level: level);
+      return existing;
+    }
+
+    final turret = TurretComponent(
+      slotIndex: slotIndex,
+      initialDefinition: definition,
+      level: level,
+    );
+    _equippedTurrets[slotIndex] = turret;
+    world.add(turret);
+    return turret;
+  }
+
+  /// Upgrades the turret in [slotIndex] by 1 level if equipped.
+  void upgradeTurret(int slotIndex) {
+    _equippedTurrets[slotIndex]?.upgrade();
+  }
+
+  /// Removes any turret mounted in [slotIndex].
+  void removeTurret(int slotIndex) {
+    final removed = _equippedTurrets.remove(slotIndex);
+    removed?.removeFromParent();
+  }
+
+  /// Processes a structured [DamageRequest] against [enemy] via [DamageResolver].
+  HitEvent processEnemyHit(EnemyComponent enemy, DamageRequest request) {
+    final hit = damageResolver.resolve(
+      request: request,
+      targetCurrentHp: enemy.currentHp,
+      targetStatuses: enemy.statuses,
+      elapsedTimeSeconds: _combatElapsedSeconds,
+    );
+
+    if (!enemy.isDead) {
+      enemy.applyRawDamage(hit.finalDamage);
+    }
+    return hit;
   }
 
   /// Spawns an enemy of [archetype] into [world] and tracks it in [activeEnemies].
@@ -183,12 +283,19 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
     _activeEnemies.clear();
 
-    for (final projectile
-        in world.children.whereType<GuardianProjectileComponent>().toList()) {
-      projectile.removeFromParent();
+    for (final child in world.children.toList()) {
+      if (child is GuardianProjectileComponent ||
+          child is WeaponProjectileComponent ||
+          child is HazardZoneComponent ||
+          child is BeamPolylineVfxComponent ||
+          child is ShockwaveRingComponent ||
+          child is SparkParticleComponent) {
+        child.removeFromParent();
+      }
     }
 
     _enemySequence = 0;
+    _combatElapsedSeconds = 0.0;
     _stageDirector = StageDirector(
       waves: StageWaveCatalog.buildStageWaves(stageNumber: stageNumber),
       seed: _randomSeed,
@@ -203,6 +310,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       return;
     }
 
+    _combatElapsedSeconds += dt;
     var nextState = runState.tickShieldRegen(dt);
 
     if (autoStartWaves) {
@@ -232,6 +340,8 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   @override
   void onRemove() {
+    projectilePool.clear();
+    particlePool.clear();
     runStateNotifier.dispose();
     super.onRemove();
   }

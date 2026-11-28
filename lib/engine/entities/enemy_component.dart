@@ -6,7 +6,9 @@ import 'package:flutter/painting.dart';
 
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/enemy_archetype.dart';
+import '../../domain/combat/hit_event.dart';
 import '../../domain/combat/run_state.dart';
+import '../../domain/combat/status_effect.dart';
 import '../../domain/combat/target_selector.dart';
 import '../aegis_hive_game.dart';
 
@@ -50,7 +52,10 @@ class EnemyComponent extends PositionComponent
   /// Whether weapons are allowed to target this enemy.
   bool isTargetable = true;
 
-  final double _baseX;
+  /// Active elemental status tags attached to this enemy.
+  final EnemyStatusContainer statuses = EnemyStatusContainer();
+
+  double _baseX;
   double _ageSeconds = 0.0;
   double _hitFlashTimer = 0.0;
   bool _hasTerminated = false;
@@ -70,6 +75,7 @@ class EnemyComponent extends PositionComponent
     ..color = const Color(0xFFFFD166)
     ..style = PaintingStyle.stroke
     ..strokeWidth = 2.0;
+  final Paint _statusBadgePaint = Paint()..style = PaintingStyle.fill;
 
   /// Converts this component into an immutable [TargetCandidate] snapshot.
   TargetCandidate toTargetCandidate() {
@@ -85,9 +91,14 @@ class EnemyComponent extends PositionComponent
     );
   }
 
-  /// Applies [amount] damage, triggers a white hit flash, and handles defeat.
-  void takeDamage(double amount) {
-    if (_hasTerminated || amount <= 0) {
+  /// Resolves a structured [DamageRequest] through [AegisHiveGame]'s pipeline.
+  HitEvent applyHit(DamageRequest request) {
+    return game.processEnemyHit(this, request);
+  }
+
+  /// Applies [amount] raw damage (used after resolution or by DoT ticks).
+  void applyRawDamage(double amount) {
+    if (_hasTerminated || amount <= 0 || !amount.isFinite) {
       return;
     }
 
@@ -96,9 +107,41 @@ class EnemyComponent extends PositionComponent
 
     if (currentHp <= 0) {
       _hasTerminated = true;
+      statuses.clear();
       game.onEnemyDefeated(this);
       removeFromParent();
     }
+  }
+
+  /// Convenience wrapper applying untyped direct damage.
+  void takeDamage(double amount) => applyRawDamage(amount);
+
+  /// Pushes this enemy backward (upward) along the arena.
+  void applyKnockback(double deltaY) {
+    if (_hasTerminated || deltaY <= 0) {
+      return;
+    }
+    position.y = math.max(ArenaConstants.spawnY, position.y - deltaY);
+  }
+
+  /// Pulls this enemy smoothly toward [center] (used by Gravity Vortex).
+  void applyPullTowards(Vector2 center, double strength, double dt) {
+    if (_hasTerminated || strength <= 0 || dt <= 0) {
+      return;
+    }
+    final delta = center - position;
+    final dist = delta.length;
+    if (dist <= 4.0) {
+      return;
+    }
+    final step = math.min(dist - 2.0, strength * dt);
+    delta.scale(step / dist);
+    position.add(delta);
+    position.x = position.x.clamp(
+      stats.radius + 8.0,
+      ArenaConstants.worldWidth - stats.radius - 8.0,
+    );
+    _baseX = position.x;
   }
 
   @override
@@ -122,7 +165,15 @@ class EnemyComponent extends PositionComponent
       return;
     }
 
-    position.y += stats.moveSpeed * dt;
+    final burnDamage = statuses.tick(dt);
+    if (burnDamage > 0) {
+      applyRawDamage(burnDamage);
+      if (_hasTerminated) {
+        return;
+      }
+    }
+
+    position.y += stats.moveSpeed * statuses.movementSpeedMultiplier * dt;
     if (stats.lateralAmplitude > 0) {
       final nextX =
           _baseX +
@@ -136,6 +187,7 @@ class EnemyComponent extends PositionComponent
 
     if (ArenaConstants.hasReachedDome(position.x, position.y, stats.radius)) {
       _hasTerminated = true;
+      statuses.clear();
       game.onEnemyReachedDome(this);
       removeFromParent();
     }
@@ -158,8 +210,23 @@ class EnemyComponent extends PositionComponent
       _drawHpBar(canvas, center, r);
     }
 
+    if (statuses.activeTags.isNotEmpty) {
+      _drawStatusBadges(canvas, center, r);
+    }
+
     if (game.runState.forcedTargetEnemyId == enemyId) {
       _drawFocusRing(canvas, center, r + 6.0);
+    }
+  }
+
+  void _drawStatusBadges(Canvas canvas, Offset center, double radius) {
+    final tags = statuses.activeTags.toList(growable: false);
+    final totalWidth = (tags.length - 1) * 7.0;
+    final startX = center.dx - totalWidth / 2;
+    final y = center.dy + radius + 5.0;
+    for (var i = 0; i < tags.length; i++) {
+      _statusBadgePaint.color = AegisHiveGame.colorForElement(tags[i].element);
+      canvas.drawCircle(Offset(startX + i * 7.0, y), 2.5, _statusBadgePaint);
     }
   }
 
