@@ -1,0 +1,123 @@
+name: CI & Android Release
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Flutter Checks & Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Verify code formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Run static analysis
+        run: flutter analyze --fatal-infos --fatal-warnings
+
+      - name: Run unit and widget tests
+        run: flutter test --coverage
+
+  build-apk:
+    name: Build Android APK
+    needs: checks
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            (yes || true) | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Build release APK
+        id: build
+        shell: bash
+        run: |
+          SAFE_REF="${GITHUB_REF_NAME//\//-}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+            APK_NAME="galaxy-mutate-${SAFE_REF}.apk"
+            flutter build apk --release \
+              --build-name="${VERSION_NAME}" \
+              --build-number="${GITHUB_RUN_NUMBER}"
+          else
+            APK_NAME="galaxy-mutate-build-${GITHUB_RUN_NUMBER}.apk"
+            flutter build apk --release \
+              --build-number="${GITHUB_RUN_NUMBER}"
+          fi
+
+          APK_PATH="build/app/outputs/flutter-apk/${APK_NAME}"
+          cp build/app/outputs/flutter-apk/app-release.apk "${APK_PATH}"
+
+          {
+            echo "apk_name=${APK_NAME}"
+            echo "apk_path=${APK_PATH}"
+            echo "artifact_name=galaxy-mutate-apk-${SAFE_REF}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.build.outputs.artifact_name }}
+          path: ${{ steps.build.outputs.apk_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: Galaxy Mutate ${{ github.ref_name }}
+          generate_release_notes: true
+          files: ${{ steps.build.outputs.apk_path }}
