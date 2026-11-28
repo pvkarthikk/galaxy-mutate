@@ -5,7 +5,6 @@ import 'package:flutter/painting.dart';
 
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/hit_event.dart';
-import '../../domain/combat/run_state.dart';
 import '../../domain/weapons/weapon_catalog.dart';
 import '../../domain/weapons/weapon_id.dart';
 import '../aegis_hive_game.dart';
@@ -118,11 +117,14 @@ class TurretComponent extends PositionComponent
       return;
     }
 
-    if (game.runState.status != RunStatus.active) {
+    if (game.isSimulationPaused) {
       return;
     }
 
-    _cooldownSeconds = math.max(0.0, _cooldownSeconds - dt);
+    _cooldownSeconds = math.max(
+      0.0,
+      _cooldownSeconds - dt * game.fireRateMultiplier,
+    );
     if (_cooldownSeconds > 0) {
       return;
     }

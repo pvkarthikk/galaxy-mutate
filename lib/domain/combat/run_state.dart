@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
+import '../draft/draft_card.dart';
+import 'element_type.dart';
 import 'target_priority.dart';
+import 'ultimate_skill.dart';
 import 'wave_spec.dart';
 
 /// Lifecycle status of a combat run.
@@ -28,6 +31,16 @@ class RunState {
     required this.enemiesDefeated,
     required this.scrapEarned,
     required this.xpEarned,
+    required this.playerLevel,
+    required this.currentLevelXp,
+    required this.xpToNextLevel,
+    required this.rerollsRemaining,
+    required this.guardianElement,
+    required this.guardianDamageMultiplier,
+    required this.gameSpeedMultiplier,
+    required this.isPaused,
+    required this.overdriveUlt,
+    required this.orbitalUlt,
     required this.status,
   });
 
@@ -40,6 +53,8 @@ class RunState {
     double shieldRegenDelaySeconds = 3.0,
     int totalWaves = StageWaveCatalog.totalWaves,
     TargetPriority targetPriority = TargetPriority.nearest,
+    int startingRerolls = 2,
+    double baseGuardianDamageMultiplier = 1.0,
   }) {
     return RunState(
       stageNumber: stageNumber,
@@ -58,6 +73,16 @@ class RunState {
       enemiesDefeated: 0,
       scrapEarned: 0,
       xpEarned: 0,
+      playerLevel: 1,
+      currentLevelXp: 0,
+      xpToNextLevel: XpProgression.xpRequiredForLevel(1),
+      rerollsRemaining: startingRerolls,
+      guardianElement: ElementType.kinetic,
+      guardianDamageMultiplier: baseGuardianDamageMultiplier,
+      gameSpeedMultiplier: 1.0,
+      isPaused: false,
+      overdriveUlt: const UltimateState.overdrivePulse(),
+      orbitalUlt: const UltimateState.orbitalRepair(),
       status: RunStatus.active,
     );
   }
@@ -107,8 +132,38 @@ class RunState {
   /// Scrap collected during this run.
   final int scrapEarned;
 
-  /// Experience points collected during this run.
+  /// Total experience points collected during this run.
   final int xpEarned;
+
+  /// Current in-run draft level (`1+`).
+  final int playerLevel;
+
+  /// XP accumulated toward the next level-up card draft.
+  final int currentLevelXp;
+
+  /// XP threshold required to trigger the next card draft.
+  final int xpToNextLevel;
+
+  /// Free card draft rerolls remaining in this run.
+  final int rerollsRemaining;
+
+  /// Active elemental affinity of the central Guardian weapon.
+  final ElementType guardianElement;
+
+  /// Cumulative multiplier applied to Guardian weapon damage.
+  final double guardianDamageMultiplier;
+
+  /// Simulation speed multiplier (`1.0` or `2.0`).
+  final double gameSpeedMultiplier;
+
+  /// Whether the combat loop is explicitly paused by the player.
+  final bool isPaused;
+
+  /// Ult 1: Overdrive Pulse state.
+  final UltimateState overdriveUlt;
+
+  /// Ult 2: Orbital Shield Repair & EMP Sweep state.
+  final UltimateState orbitalUlt;
 
   /// Current run outcome state.
   final RunStatus status;
@@ -119,6 +174,14 @@ class RunState {
   /// Normalized Shield ratio in `[0.0, 1.0]`.
   double get shieldRatio =>
       domeMaxShield <= 0 ? 0.0 : (domeShield / domeMaxShield).clamp(0, 1);
+
+  /// Normalized XP progress toward [xpToNextLevel] in `[0.0, 1.0]`.
+  double get xpProgress => xpToNextLevel <= 0
+      ? 1.0
+      : (currentLevelXp / xpToNextLevel).clamp(0.0, 1.0);
+
+  /// Whether [currentLevelXp] has reached [xpToNextLevel].
+  bool get canLevelUp => currentLevelXp >= xpToNextLevel;
 
   /// Applies [amount] damage to shield first, overflowing into dome HP.
   RunState applyDomeDamage(double amount) {
@@ -188,19 +251,95 @@ class RunState {
     );
   }
 
-  /// Records a defeated enemy's rewards and clears Force Focus if it matched.
+  /// Records a defeated enemy's rewards, grants +1 reroll on mini-boss kill,
+  /// and clears Force Focus if it matched.
   RunState recordEnemyKill({
     required String enemyId,
     required int xp,
     required int scrap,
+    bool isMiniBoss = false,
   }) {
     final shouldClearFocus = forcedTargetEnemyId == enemyId;
     return copyWith(
       enemiesDefeated: enemiesDefeated + 1,
       xpEarned: xpEarned + xp,
+      currentLevelXp: currentLevelXp + xp,
       scrapEarned: scrapEarned + scrap,
+      rerollsRemaining: rerollsRemaining + (isMiniBoss ? 1 : 0),
       forcedTargetEnemyId: shouldClearFocus ? null : _unset,
     );
+  }
+
+  /// Consumes XP for one level-up and raises [xpToNextLevel].
+  RunState consumeLevelUp() {
+    if (!canLevelUp) {
+      return this;
+    }
+    final nextLevel = playerLevel + 1;
+    final leftoverXp = math.max(0, currentLevelXp - xpToNextLevel);
+    return copyWith(
+      playerLevel: nextLevel,
+      currentLevelXp: leftoverXp,
+      xpToNextLevel: XpProgression.xpRequiredForLevel(nextLevel),
+    );
+  }
+
+  /// Spends one free reroll if available.
+  RunState decrementReroll() {
+    if (rerollsRemaining <= 0) {
+      return this;
+    }
+    return copyWith(rerollsRemaining: rerollsRemaining - 1);
+  }
+
+  /// Applies a Guardian Elemental Ammo draft upgrade.
+  RunState applyGuardianAmmo(ElementType element) {
+    return copyWith(
+      guardianElement: element,
+      guardianDamageMultiplier: guardianDamageMultiplier + 0.15,
+    );
+  }
+
+  /// Toggles simulation speed between `1.0x` and `2.0x`.
+  RunState toggleGameSpeed() {
+    return copyWith(gameSpeedMultiplier: gameSpeedMultiplier > 1.5 ? 1.0 : 2.0);
+  }
+
+  /// Sets the explicit pause flag.
+  RunState setPaused(bool paused) => copyWith(isPaused: paused);
+
+  /// Activates Ult 1 (Overdrive Pulse) if ready.
+  RunState triggerOverdriveUlt() {
+    if (status != RunStatus.active || !overdriveUlt.isReady) {
+      return this;
+    }
+    return copyWith(overdriveUlt: overdriveUlt.trigger());
+  }
+
+  /// Activates Ult 2 (Orbital Shield Repair & EMP Sweep) if ready.
+  RunState triggerOrbitalUlt() {
+    if (status != RunStatus.active || !orbitalUlt.isReady) {
+      return this;
+    }
+    return copyWith(
+      domeShield: math.min(domeMaxShield, domeShield + 35.0),
+      shieldRegenSuppressedSeconds: 0.0,
+      orbitalUlt: orbitalUlt.trigger(),
+    );
+  }
+
+  /// Advances both Ultimate cooldown/active timers by [dt] seconds.
+  RunState tickUltimates(double dt) {
+    if (status != RunStatus.active || dt <= 0) {
+      return this;
+    }
+    final nextOverdrive = overdriveUlt.tick(dt);
+    final nextOrbital = orbitalUlt.tick(dt);
+    if (identical(nextOverdrive, overdriveUlt) &&
+        identical(nextOrbital, orbitalUlt)) {
+      return this;
+    }
+    return copyWith(overdriveUlt: nextOverdrive, orbitalUlt: nextOrbital);
   }
 
   /// Updates the active [TargetPriority].
@@ -248,6 +387,16 @@ class RunState {
     int? enemiesDefeated,
     int? scrapEarned,
     int? xpEarned,
+    int? playerLevel,
+    int? currentLevelXp,
+    int? xpToNextLevel,
+    int? rerollsRemaining,
+    ElementType? guardianElement,
+    double? guardianDamageMultiplier,
+    double? gameSpeedMultiplier,
+    bool? isPaused,
+    UltimateState? overdriveUlt,
+    UltimateState? orbitalUlt,
     RunStatus? status,
   }) {
     return RunState(
@@ -272,6 +421,17 @@ class RunState {
       enemiesDefeated: enemiesDefeated ?? this.enemiesDefeated,
       scrapEarned: scrapEarned ?? this.scrapEarned,
       xpEarned: xpEarned ?? this.xpEarned,
+      playerLevel: playerLevel ?? this.playerLevel,
+      currentLevelXp: currentLevelXp ?? this.currentLevelXp,
+      xpToNextLevel: xpToNextLevel ?? this.xpToNextLevel,
+      rerollsRemaining: rerollsRemaining ?? this.rerollsRemaining,
+      guardianElement: guardianElement ?? this.guardianElement,
+      guardianDamageMultiplier:
+          guardianDamageMultiplier ?? this.guardianDamageMultiplier,
+      gameSpeedMultiplier: gameSpeedMultiplier ?? this.gameSpeedMultiplier,
+      isPaused: isPaused ?? this.isPaused,
+      overdriveUlt: overdriveUlt ?? this.overdriveUlt,
+      orbitalUlt: orbitalUlt ?? this.orbitalUlt,
       status: status ?? this.status,
     );
   }

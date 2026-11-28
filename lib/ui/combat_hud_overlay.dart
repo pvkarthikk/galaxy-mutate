@@ -1,0 +1,1034 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../domain/combat/run_state.dart';
+import '../domain/combat/ultimate_skill.dart';
+import '../domain/draft/draft_card.dart';
+import '../domain/hive/hive_evolution_engine.dart';
+import '../domain/hive/mutations.dart';
+import '../domain/weapons/weapon_catalog.dart';
+import '../engine/aegis_hive_game.dart';
+import 'card_draft_modal.dart';
+
+/// Complete 9:16 Combat HUD Overlay with top controls, Hive scan/mutation
+/// chips, XP & Fusion bar, bottom thumb ultimates, and Card Draft modal.
+class CombatHudOverlay extends StatelessWidget {
+  /// Creates a [CombatHudOverlay] bound to [game].
+  const CombatHudOverlay({super.key, required this.game});
+
+  /// Hosted Flame game instance.
+  final AegisHiveGame game;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<RunState>(
+      valueListenable: game.runStateNotifier,
+      builder: (context, state, _) {
+        return ValueListenableBuilder<List<DraftCard>?>(
+          valueListenable: game.activeDraftOffer,
+          builder: (context, offer, _) {
+            return Stack(
+              children: [
+                SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10.0,
+                      vertical: 6.0,
+                    ),
+                    child: Column(
+                      children: [
+                        _TopStatusBar(
+                          state: state,
+                          onTogglePause: game.togglePause,
+                          onToggleSpeed: game.toggleGameSpeed,
+                        ),
+                        const SizedBox(height: 5.0),
+                        ValueListenableBuilder<HiveScanState>(
+                          valueListenable: game.hiveScanNotifier,
+                          builder: (context, scan, _) {
+                            return _HiveScanStrip(
+                              scan: scan,
+                              onTapDamageChip: (id) =>
+                                  _showDamageMutationDialog(context, id),
+                              onTapBehavioralChip: (id) =>
+                                  _showBehavioralMutationDialog(context, id),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 5.0),
+                        ValueListenableBuilder<int>(
+                          valueListenable: game.loadoutRevision,
+                          builder: (context, _, _) {
+                            return _XpProgressBar(
+                              state: state,
+                              fusionReady: game.hasEligibleFusionAvailable,
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 5.0),
+                        ValueListenableBuilder<String?>(
+                          valueListenable: game.latestSynergyCallout,
+                          builder: (context, callout, _) {
+                            if (callout == null) {
+                              return const SizedBox.shrink();
+                            }
+                            return _SynergyCalloutPill(label: callout);
+                          },
+                        ),
+                        const Spacer(),
+                        ValueListenableBuilder<int>(
+                          valueListenable: game.loadoutRevision,
+                          builder: (context, _, _) {
+                            return _TurretSlotStrip(
+                              game: game,
+                              onSelectSlot: (slot) =>
+                                  _openWeaponPicker(context, slot),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 6.0),
+                        _BottomThumbBar(
+                          state: state,
+                          onTriggerOverdrive: game.triggerOverdrivePulse,
+                          onTriggerOrbital: game.triggerOrbitalSweep,
+                          onCyclePriority: game.cycleTargetPriority,
+                          onClearFocus: game.clearForceFocus,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (offer != null)
+                  CardDraftModal(
+                    cards: offer,
+                    playerLevel: state.playerLevel,
+                    rerollsRemaining: state.rerollsRemaining,
+                    onSelectCard: game.selectDraftCard,
+                    onReroll: game.rerollDraftOffer,
+                  )
+                else if (state.isPaused && state.status == RunStatus.active)
+                  _PauseModal(
+                    onResume: () => game.setPaused(false),
+                    onRestart: game.restartRun,
+                  )
+                else if (state.status != RunStatus.active)
+                  _EndRunModal(state: state, onRestart: game.restartRun),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showDamageMutationDialog(
+    BuildContext context,
+    DamageMutationId id,
+  ) async {
+    final spec = MutationCatalog.damageSpec(id);
+    final cfg = game.hiveEngine.config;
+    final resistPct = (cfg.resistancePercent * 100).round();
+    final weakPct = (cfg.weaknessBonusPercent * 100).round();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF0A1328),
+          title: Text(
+            spec.displayName,
+            style: const TextStyle(
+              color: Color(0xFFFFB703),
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Resists: ${spec.resistsElement.displayName} (-$resistPct%)',
+                style: const TextStyle(color: Color(0xFFFB7185)),
+              ),
+              const SizedBox(height: 6.0),
+              Text(
+                'Weakness: ${spec.weaknessElement.displayName} (+$weakPct%)',
+                style: const TextStyle(
+                  color: Color(0xFF34D399),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8.0),
+              Text(
+                spec.tradeOffSummary,
+                style: const TextStyle(color: Color(0xFFCBD5E1)),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('CLOSE'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showBehavioralMutationDialog(
+    BuildContext context,
+    BehavioralMutationId id,
+  ) async {
+    final spec = MutationCatalog.behavioralSpec(id);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF0A1328),
+          title: Text(
+            spec.displayName,
+            style: const TextStyle(
+              color: Color(0xFFE879F9),
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                spec.behaviorSummary,
+                style: const TextStyle(color: Color(0xFFE6F1FF)),
+              ),
+              const SizedBox(height: 8.0),
+              Text(
+                'Counter: ${spec.counterSummary}',
+                style: const TextStyle(
+                  color: Color(0xFF34D399),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('CLOSE'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _openWeaponPicker(BuildContext context, int slotIndex) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0A1328),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18.0)),
+      ),
+      builder: (sheetContext) {
+        final equipped = game.equippedTurrets[slotIndex];
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(14.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'TURRET SLOT T${slotIndex + 1}',
+                      style: const TextStyle(
+                        color: Color(0xFFE6F1FF),
+                        fontSize: 15.0,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (equipped != null && equipped.level < 5)
+                      FilledButton.tonal(
+                        onPressed: () {
+                          game.upgradeTurret(slotIndex);
+                          game.activateAllEligibleFusions();
+                          Navigator.of(sheetContext).pop();
+                        },
+                        child: Text('UPGRADE -> Lv.${equipped.level + 1}'),
+                      ),
+                    if (equipped != null) ...[
+                      const SizedBox(width: 6.0),
+                      OutlinedButton(
+                        onPressed: () {
+                          game.removeTurret(slotIndex);
+                          Navigator.of(sheetContext).pop();
+                        },
+                        child: const Text('CLEAR'),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 10.0),
+                Wrap(
+                  spacing: 8.0,
+                  runSpacing: 8.0,
+                  children: WeaponCatalog.all
+                      .map((WeaponDefinition def) {
+                        final accent = AegisHiveGame.colorForElement(
+                          def.element,
+                        );
+                        final isSelected = equipped?.definition.id == def.id;
+                        return ActionChip(
+                          avatar: CircleAvatar(
+                            backgroundColor: accent,
+                            child: Text(
+                              def.shortCode,
+                              style: const TextStyle(
+                                color: Color(0xFF050814),
+                                fontSize: 10.0,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          label: Text(
+                            def.displayName,
+                            style: TextStyle(
+                              color: isSelected
+                                  ? const Color(0xFFFFD166)
+                                  : const Color(0xFFE6F1FF),
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          backgroundColor: const Color(0xFF102042),
+                          side: BorderSide(
+                            color: isSelected
+                                ? const Color(0xFFFFD166)
+                                : accent,
+                          ),
+                          onPressed: () {
+                            final nextLevel = equipped?.level ?? 2;
+                            game.equipTurret(
+                              slotIndex,
+                              def.id,
+                              level: nextLevel,
+                            );
+                            game.activateAllEligibleFusions();
+                            Navigator.of(sheetContext).pop();
+                          },
+                        );
+                      })
+                      .toList(growable: false),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TopStatusBar extends StatelessWidget {
+  const _TopStatusBar({
+    required this.state,
+    required this.onTogglePause,
+    required this.onToggleSpeed,
+  });
+
+  final RunState state;
+  final VoidCallback onTogglePause;
+  final VoidCallback onToggleSpeed;
+
+  @override
+  Widget build(BuildContext context) {
+    final bossBadge = _bossTagForWave(state.currentWave);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
+      decoration: BoxDecoration(
+        color: const Color(0xCC0A1328),
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(color: const Color(0x5538BDF8)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: onTogglePause,
+            tooltip: 'Pause',
+            icon: Icon(
+              state.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              size: 18.0,
+            ),
+            style: IconButton.styleFrom(
+              foregroundColor: const Color(0xFF9EE8FF),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              minimumSize: const Size(28.0, 28.0),
+              padding: EdgeInsets.zero,
+            ),
+          ),
+          const SizedBox(width: 4.0),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'WAVE ${state.currentWave} / ${state.totalWaves}',
+                    style: const TextStyle(
+                      color: Color(0xFFE6F1FF),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  if (bossBadge != null) ...[
+                    const SizedBox(width: 4.0),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5.0,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0x33FBBF24),
+                        borderRadius: BorderRadius.circular(5.0),
+                        border: Border.all(color: const Color(0xAAFBBF24)),
+                      ),
+                      child: Text(
+                        bossBadge,
+                        style: const TextStyle(
+                          color: Color(0xFFFBBF24),
+                          fontSize: 9.0,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 6.0),
+          _VitalBadge(
+            label: 'SHD',
+            value: state.domeShield.ceil(),
+            color: const Color(0xFF38BDF8),
+          ),
+          const SizedBox(width: 6.0),
+          _VitalBadge(
+            label: 'HP',
+            value: state.domeHp.ceil(),
+            color: const Color(0xFF34D399),
+          ),
+          const SizedBox(width: 6.0),
+          _VitalBadge(
+            label: 'K',
+            value: state.enemiesDefeated,
+            color: const Color(0xFFE6F1FF),
+          ),
+          const SizedBox(width: 6.0),
+          OutlinedButton(
+            onPressed: onToggleSpeed,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: state.gameSpeedMultiplier > 1.5
+                  ? const Color(0xFFFFD166)
+                  : const Color(0xFF9EE8FF),
+              side: BorderSide(
+                color: state.gameSpeedMultiplier > 1.5
+                    ? const Color(0xAAFFD166)
+                    : const Color(0x6638BDF8),
+              ),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              minimumSize: const Size(34.0, 26.0),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 6.0,
+                vertical: 2.0,
+              ),
+            ),
+            child: Text(
+              '${state.gameSpeedMultiplier.toInt()}x',
+              style: const TextStyle(
+                fontSize: 11.0,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String? _bossTagForWave(int wave) {
+    if (wave == 5 || wave == 10) {
+      return 'MINI-BOSS';
+    }
+    if (wave == 15) {
+      return 'BOSS';
+    }
+    return null;
+  }
+}
+
+class _HiveScanStrip extends StatelessWidget {
+  const _HiveScanStrip({
+    required this.scan,
+    required this.onTapDamageChip,
+    required this.onTapBehavioralChip,
+  });
+
+  final HiveScanState scan;
+  final ValueChanged<DamageMutationId> onTapDamageChip;
+  final ValueChanged<BehavioralMutationId> onTapBehavioralChip;
+
+  @override
+  Widget build(BuildContext context) {
+    final projectedText = !scan.enabled
+        ? 'HIVE OFF'
+        : scan.projectedDamageMutation == null
+        ? 'HIVE SCANNING...'
+        : 'ADAPTING: ${MutationCatalog.damageSpec(scan.projectedDamageMutation!).displayName.toUpperCase()}';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0),
+      decoration: BoxDecoration(
+        color: const Color(0xB80A1328),
+        borderRadius: BorderRadius.circular(10.0),
+        border: Border.all(color: const Color(0x44FB7185)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  projectedText,
+                  style: const TextStyle(
+                    color: Color(0xFFFDA4AF),
+                    fontSize: 10.0,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+              if (scan.enabled && scan.wavesUntilNextMutation > 0)
+                Text(
+                  'W+${scan.wavesUntilNextMutation}',
+                  style: const TextStyle(
+                    color: Color(0xFF94A3B8),
+                    fontSize: 10.0,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3.0),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4.0),
+            child: LinearProgressIndicator(
+              value: scan.scanProgress,
+              minHeight: 4.0,
+              backgroundColor: const Color(0xFF1E293B),
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                Color(0xFFFB7185),
+              ),
+            ),
+          ),
+          if (scan.activeDamageMutations.isNotEmpty ||
+              scan.activeBehavioralMutation != null) ...[
+            const SizedBox(height: 5.0),
+            Wrap(
+              spacing: 6.0,
+              runSpacing: 4.0,
+              children: [
+                for (final id in scan.activeDamageMutations)
+                  ActionChip(
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: const Color(0xFF2B1220),
+                    side: const BorderSide(color: Color(0xAAFB7185)),
+                    label: Text(
+                      MutationCatalog.damageSpec(id).displayName,
+                      style: const TextStyle(
+                        color: Color(0xFFFECDD3),
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onPressed: () => onTapDamageChip(id),
+                  ),
+                if (scan.activeBehavioralMutation != null)
+                  ActionChip(
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: const Color(0xFF281238),
+                    side: const BorderSide(color: Color(0xAAE879F9)),
+                    label: Text(
+                      MutationCatalog.behavioralSpec(
+                        scan.activeBehavioralMutation!,
+                      ).displayName,
+                      style: const TextStyle(
+                        color: Color(0xFFF5D0FE),
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onPressed: () =>
+                        onTapBehavioralChip(scan.activeBehavioralMutation!),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _XpProgressBar extends StatelessWidget {
+  const _XpProgressBar({required this.state, required this.fusionReady});
+
+  final RunState state;
+  final bool fusionReady;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = fusionReady
+        ? const Color(0xFFFFD166)
+        : const Color(0xFF38BDF8);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
+      decoration: BoxDecoration(
+        color: const Color(0xB80A1328),
+        borderRadius: BorderRadius.circular(10.0),
+        border: Border.all(
+          color: accent.withValues(alpha: fusionReady ? 0.9 : 0.4),
+        ),
+      ),
+      child: Row(
+        children: [
+          Text(
+            'LV.${state.playerLevel}',
+            style: TextStyle(
+              color: accent,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(width: 8.0),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4.0),
+              child: LinearProgressIndicator(
+                value: state.xpProgress,
+                minHeight: 5.0,
+                backgroundColor: const Color(0xFF1E293B),
+                valueColor: AlwaysStoppedAnimation<Color>(accent),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8.0),
+          Text(
+            fusionReady
+                ? 'FUSION READY'
+                : '${state.currentLevelXp}/${state.xpToNextLevel} XP',
+            style: TextStyle(
+              color: fusionReady
+                  ? const Color(0xFFFFD166)
+                  : const Color(0xFF94A3B8),
+              fontSize: 10.0,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VitalBadge extends StatelessWidget {
+  const _VitalBadge({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final int value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '$label ',
+          style: TextStyle(
+            color: color.withValues(alpha: 0.78),
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Text(
+          '$value',
+          style: TextStyle(
+            color: color,
+            fontSize: 12.0,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SynergyCalloutPill extends StatelessWidget {
+  const _SynergyCalloutPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
+      decoration: BoxDecoration(
+        color: const Color(0xDD1A1438),
+        borderRadius: BorderRadius.circular(14.0),
+        border: Border.all(color: const Color(0xAAFFD166)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Color(0xFFFFD166),
+          fontSize: 11.0,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+        ),
+      ),
+    );
+  }
+}
+
+class _TurretSlotStrip extends StatelessWidget {
+  const _TurretSlotStrip({required this.game, required this.onSelectSlot});
+
+  final AegisHiveGame game;
+  final ValueChanged<int> onSelectSlot;
+
+  @override
+  Widget build(BuildContext context) {
+    final turrets = game.equippedTurrets;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List<Widget>.generate(4, (slot) {
+        final turret = turrets[slot];
+        final accent = turret == null
+            ? const Color(0xFF475569)
+            : AegisHiveGame.colorForElement(turret.definition.element);
+        final label = turret == null
+            ? 'T${slot + 1}'
+            : '${turret.definition.shortCode} Lv.${turret.level}';
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3.0),
+          child: OutlinedButton(
+            onPressed: () => onSelectSlot(slot),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: const Color(0xCC0A1328),
+              foregroundColor: accent,
+              side: BorderSide(color: accent.withValues(alpha: 0.85)),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              minimumSize: const Size(58.0, 28.0),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 7.0,
+                vertical: 3.0,
+              ),
+            ),
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.0,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+}
+
+class _BottomThumbBar extends StatelessWidget {
+  const _BottomThumbBar({
+    required this.state,
+    required this.onTriggerOverdrive,
+    required this.onTriggerOrbital,
+    required this.onCyclePriority,
+    required this.onClearFocus,
+  });
+
+  final RunState state;
+  final VoidCallback onTriggerOverdrive;
+  final VoidCallback onTriggerOrbital;
+  final VoidCallback onCyclePriority;
+  final VoidCallback onClearFocus;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        _UltimateThumbButton(
+          ult: state.overdriveUlt,
+          accent: const Color(0xFF38BDF8),
+          onPressed: onTriggerOverdrive,
+        ),
+        const SizedBox(width: 6.0),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FilledButton.tonal(
+                  onPressed: onCyclePriority,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xDD0E1D3A),
+                    foregroundColor: const Color(0xFF9EE8FF),
+                    side: const BorderSide(color: Color(0x8838BDF8)),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12.0,
+                      vertical: 10.0,
+                    ),
+                  ),
+                  child: Text(
+                    'TARGET: ${state.targetPriority.displayName.toUpperCase()}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+                if (state.forcedTargetEnemyId != null) ...[
+                  const SizedBox(width: 6.0),
+                  OutlinedButton(
+                    onPressed: onClearFocus,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: const Color(0xDD2B210B),
+                      foregroundColor: const Color(0xFFFFD166),
+                      side: const BorderSide(color: Color(0xAAFFD166)),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10.0,
+                        vertical: 10.0,
+                      ),
+                    ),
+                    child: const Text(
+                      'FOCUS',
+                      style: TextStyle(
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 6.0),
+        _UltimateThumbButton(
+          ult: state.orbitalUlt,
+          accent: const Color(0xFF34D399),
+          onPressed: onTriggerOrbital,
+        ),
+      ],
+    );
+  }
+}
+
+class _UltimateThumbButton extends StatelessWidget {
+  const _UltimateThumbButton({
+    required this.ult,
+    required this.accent,
+    required this.onPressed,
+  });
+
+  final UltimateState ult;
+  final Color accent;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = ult.isReady;
+    return InkWell(
+      onTap: ready ? onPressed : null,
+      borderRadius: BorderRadius.circular(14.0),
+      child: Container(
+        width: 84.0,
+        padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 6.0),
+        decoration: BoxDecoration(
+          color: ready ? const Color(0xDD0E2242) : const Color(0x990A1328),
+          borderRadius: BorderRadius.circular(14.0),
+          border: Border.all(
+            color: ready ? accent : const Color(0x4464748B),
+            width: ready ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 16.0,
+              height: 16.0,
+              child: CircularProgressIndicator(
+                value: ult.cooldownProgress,
+                strokeWidth: 2.5,
+                backgroundColor: const Color(0xFF1E293B),
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  ready ? accent : const Color(0xFF64748B),
+                ),
+              ),
+            ),
+            const SizedBox(width: 5.0),
+            Flexible(
+              child: Text(
+                ready
+                    ? ult.shortLabel
+                    : '${ult.remainingCooldownSeconds.ceil()}s',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: ready ? accent : const Color(0xFF94A3B8),
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PauseModal extends StatelessWidget {
+  const _PauseModal({required this.onResume, required this.onRestart});
+
+  final VoidCallback onResume;
+  final VoidCallback onRestart;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xAA040712),
+      child: Center(
+        child: Container(
+          width: 260.0,
+          padding: const EdgeInsets.all(20.0),
+          decoration: BoxDecoration(
+            color: const Color(0xEE0B142A),
+            borderRadius: BorderRadius.circular(16.0),
+            border: Border.all(color: const Color(0xFF38BDF8), width: 1.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'PAUSED',
+                style: TextStyle(
+                  color: Color(0xFF9EE8FF),
+                  fontSize: 20.0,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.5,
+                ),
+              ),
+              const SizedBox(height: 16.0),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: onResume,
+                  child: const Text('RESUME'),
+                ),
+              ),
+              const SizedBox(height: 8.0),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: onRestart,
+                  child: const Text('RESTART'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EndRunModal extends StatelessWidget {
+  const _EndRunModal({required this.state, required this.onRestart});
+
+  final RunState state;
+  final VoidCallback onRestart;
+
+  @override
+  Widget build(BuildContext context) {
+    final isVictory = state.status == RunStatus.victory;
+    final accent = isVictory
+        ? const Color(0xFF34D399)
+        : const Color(0xFFFB7185);
+    return ColoredBox(
+      color: const Color(0xAA040712),
+      child: Center(
+        child: Container(
+          width: 280.0,
+          padding: const EdgeInsets.all(20.0),
+          decoration: BoxDecoration(
+            color: const Color(0xEE0B142A),
+            borderRadius: BorderRadius.circular(16.0),
+            border: Border.all(color: accent, width: 1.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                isVictory ? 'STAGE CLEARED' : 'DOME BREACHED',
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 20.0,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 10.0),
+              Text(
+                'Wave ${state.currentWave}/${state.totalWaves} • ${state.enemiesDefeated} kills • ${state.scrapEarned} scrap',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFFCBD5E1),
+                  fontSize: 13.0,
+                ),
+              ),
+              const SizedBox(height: 16.0),
+              FilledButton(
+                onPressed: onRestart,
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: const Color(0xFF050814),
+                ),
+                child: const Text(
+                  'PLAY AGAIN',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

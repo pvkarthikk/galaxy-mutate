@@ -6,7 +6,6 @@ import 'package:flutter/painting.dart';
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/element_type.dart';
 import '../../domain/combat/hit_event.dart';
-import '../../domain/combat/run_state.dart';
 import '../aegis_hive_game.dart';
 import 'enemy_component.dart';
 
@@ -20,6 +19,7 @@ class GuardianProjectileComponent extends PositionComponent
     required this.damage,
     required this.speed,
     this.element = ElementType.kinetic,
+    this.applyElementStatus = false,
     this.targetEnemy,
     this.hitRadius = 6.0,
   }) : super(
@@ -43,6 +43,9 @@ class GuardianProjectileComponent extends PositionComponent
   /// Elemental tag carried by this round.
   final ElementType element;
 
+  /// Whether this round inflicts its elemental status tag on hit.
+  final bool applyElementStatus;
+
   /// Optional locked enemy for slight tracking correction.
   final EnemyComponent? targetEnemy;
 
@@ -58,7 +61,7 @@ class GuardianProjectileComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
-    if (game.runState.status != RunStatus.active) {
+    if (game.isSimulationPaused) {
       return;
     }
 
@@ -88,7 +91,7 @@ class GuardianProjectileComponent extends PositionComponent
             targetEnemyId: enemy.enemyId,
             baseDamage: damage,
             element: element,
-            applyElementStatus: false,
+            applyElementStatus: applyElementStatus,
             targetX: enemy.position.x,
             targetY: enemy.position.y,
           ),

@@ -5,7 +5,6 @@ import 'package:flutter/painting.dart';
 
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/element_type.dart';
-import '../../domain/combat/run_state.dart';
 import '../aegis_hive_game.dart';
 import 'enemy_component.dart';
 import 'guardian_projectile_component.dart';
@@ -56,11 +55,14 @@ class GuardianWeaponComponent extends PositionComponent
       _muzzleFlashTimer = math.max(0.0, _muzzleFlashTimer - dt);
     }
 
-    if (game.runState.status != RunStatus.active) {
+    if (game.isSimulationPaused) {
       return;
     }
 
-    _cooldownSeconds = math.max(0.0, _cooldownSeconds - dt);
+    _cooldownSeconds = math.max(
+      0.0,
+      _cooldownSeconds - dt * game.fireRateMultiplier,
+    );
 
     final target = game.selectCurrentTarget();
     if (target == null) {
@@ -87,13 +89,18 @@ class GuardianWeaponComponent extends PositionComponent
       dir.normalize();
     }
 
+    final state = game.runState;
+    final applyStatus =
+        state.guardianElement != ElementType.kinetic ||
+        state.guardianDamageMultiplier > 1.0;
     final spawnPos = position + dir * 18.0;
     final projectile = GuardianProjectileComponent(
       startPosition: spawnPos,
       velocity: dir * projectileSpeed,
-      damage: damage,
+      damage: damage * state.guardianDamageMultiplier,
       speed: projectileSpeed,
-      element: element,
+      element: state.guardianElement,
+      applyElementStatus: applyStatus,
       targetEnemy: target,
     );
     game.world.add(projectile);

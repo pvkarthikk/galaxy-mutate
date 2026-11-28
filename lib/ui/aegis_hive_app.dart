@@ -1,9 +1,10 @@
 import 'package:flame/game.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/hive/hive_config.dart';
 import '../domain/weapons/weapon_id.dart';
 import '../engine/aegis_hive_game.dart';
-import 'combat_phase1_overlay.dart';
+import 'combat_hud_overlay.dart';
 
 /// Top-level Flutter application hosting the Aegis Hive [GameWidget].
 class AegisHiveApp extends StatelessWidget {
@@ -15,9 +16,9 @@ class AegisHiveApp extends StatelessWidget {
 
   static AegisHiveGame _defaultShowcaseGame() {
     return AegisHiveGame(
+      hiveConfig: const HiveConfig.standard(),
       initialLoadout: const <int, ({WeaponId weaponId, int level})>{
-        1: (weaponId: WeaponId.aeroShotgun, level: 2),
-        2: (weaponId: WeaponId.teslaCoil, level: 2),
+        1: (weaponId: WeaponId.aeroShotgun, level: 1),
       },
     );
   }
@@ -34,7 +35,7 @@ class AegisHiveApp extends StatelessWidget {
           gameFactory: gameFactory ?? _defaultShowcaseGame,
           overlayBuilderMap:
               <String, Widget Function(BuildContext, AegisHiveGame)>{
-                'hud': (context, game) => CombatPhase1Overlay(game: game),
+                'hud': (context, game) => CombatHudOverlay(game: game),
               },
           initialActiveOverlays: const <String>['hud'],
         ),

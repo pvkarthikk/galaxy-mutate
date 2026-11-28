@@ -6,7 +6,6 @@ import 'package:flutter/painting.dart';
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/element_type.dart';
 import '../../domain/combat/hit_event.dart';
-import '../../domain/combat/run_state.dart';
 import '../../domain/combat/status_effect.dart';
 import '../../domain/weapons/weapon_id.dart';
 import '../aegis_hive_game.dart';
@@ -119,7 +118,7 @@ class WeaponProjectileComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
-    if (game.runState.status != RunStatus.active) {
+    if (game.isSimulationPaused) {
       return;
     }
 

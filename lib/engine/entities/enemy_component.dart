@@ -7,7 +7,6 @@ import 'package:flutter/painting.dart';
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/enemy_archetype.dart';
 import '../../domain/combat/hit_event.dart';
-import '../../domain/combat/run_state.dart';
 import '../../domain/combat/status_effect.dart';
 import '../../domain/combat/target_selector.dart';
 import '../../domain/hive/mutations.dart';
@@ -194,7 +193,7 @@ class EnemyComponent extends PositionComponent
       _hitFlashTimer = math.max(0.0, _hitFlashTimer - dt);
     }
 
-    if (game.runState.status != RunStatus.active || _hasTerminated) {
+    if (game.isSimulationPaused || _hasTerminated) {
       return;
     }
 

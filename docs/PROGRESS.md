@@ -36,7 +36,12 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
   - `lib/domain/hive/mutations.dart` & `hive_evolution_engine.dart`: 5 Damage Mutations (`Carapace Armor`, `Ablative Frost`, `Grounded Shell`, `Refractive Aura`, `Phase Mass`) with built-in weaknesses & physical trade-offs (FIFO cap of 2) + 4 Behavioral Mutations (`Void Blinkers`, `EMP Disruptors`, `Cloaked Stalkers`, `Acid Spitters`) at Wave 8+
   - Engine & visual integration: `DamageResolver` resistance/weakness multipliers, `RunState` shield regen suppression, `EnemyComponent` behavioral adaptation + procedural mutation overlays, and stealth reveal in `Gravity Vortex` / `Flamewheel` / `Prism Laser`
   - Verification Gate: Unit tests for all 4 presets, custom bounds, FIFO cap, all 5 Damage Mutations, all 4 Behavioral triggers, and `flame_test` behavioral verification
-- [ ] **Phase 5: Roguelike Card Draft, Anti-RNG Counter Slot & Combat HUD**
+- [x] **Phase 5: Roguelike Card Draft, Anti-RNG Counter Slot & Combat HUD**
+  - `lib/domain/draft/draft_card.dart` & `card_draft_engine.dart`: 3-card level-up generator (`New Turret` up to 4 slots, `Weapon Upgrade`, `Guardian Elemental Ammo`, `Gold Fusion Card` at Lv.2+ pairs), Slot-1 Anti-RNG Counter Guarantee across all 5 Damage and 4 Behavioral mutations, and `XpProgression`
+  - `lib/domain/combat/ultimate_skill.dart` & `run_state.dart`: `Overdrive Pulse` (`+100%` fire rate for 5s) and `Orbital EMP Repair` (`+35` shield + reveal + EMP sweep), mini-boss `+1` reroll reward, `1x/2x` speed, and pause state
+  - `lib/engine/`: Auto-draft pause/resume loop, Overdrive fire-rate scaling, Orbital EMP execution, and `2x` speed scaling across all Flame components
+  - `lib/ui/`: Full 9:16 `CombatHudOverlay` (Top bar with Pause/Wave/`1x-2x`/Vitals, Hive Scan bar + tappable Mutation Resistance/Weakness chips, XP/Fusion Ready bar, bottom thumb zone Ultimates + Target Priority) and `CardDraftModal` with `REROLL`
+  - Verification Gate: Domain tests for Counter Slot guarantee across all 9 mutations, Gold Fusion unlock, rerolls & Ultimates; `flame_test` pause/resume/speed/Ultimates tests; full Combat HUD & Draft widget tests; `flutter build apk --debug`
 - [ ] **Phase 6: Local Persistence, 0–2 Run Progression & Combo Codex**
 - [ ] **Phase 7: Ephemeral Session-Only God Mode ("Combo Lab")**
 - [ ] **Phase 8: Complete 5-Screen Flow, Post-Run Debrief & Game Feel Polish**

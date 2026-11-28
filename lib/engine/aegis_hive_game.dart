@@ -16,6 +16,8 @@ import '../domain/combat/status_effect.dart';
 import '../domain/combat/target_priority.dart';
 import '../domain/combat/target_selector.dart';
 import '../domain/combat/wave_spec.dart';
+import '../domain/draft/card_draft_engine.dart';
+import '../domain/draft/draft_card.dart';
 import '../domain/hive/hive_config.dart';
 import '../domain/hive/hive_evolution_engine.dart';
 import '../domain/hive/mutations.dart';
@@ -41,10 +43,14 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.stageNumber = 1,
     int? randomSeed,
     this.autoStartWaves = true,
+    this.autoOpenDraftOnLevelUp = true,
     HiveConfig hiveConfig = const HiveConfig.standard(),
     this.initialLoadout = const <int, ({WeaponId weaponId, int level})>{},
   }) : _randomSeed = randomSeed,
        hiveEngine = HiveEvolutionEngine(config: hiveConfig),
+       draftEngine = CardDraftEngine(
+         random: randomSeed == null ? null : math.Random(randomSeed + 31),
+       ),
        runStateNotifier = ValueNotifier<RunState>(
          RunState.initial(stageNumber: stageNumber),
        ),
@@ -98,6 +104,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether [update] drives the 15-wave [StageDirector] automatically.
   final bool autoStartWaves;
 
+  /// Whether reaching the XP threshold automatically opens the 3-card draft.
+  final bool autoOpenDraftOnLevelUp;
+
   /// Layer-1 cross-element reaction evaluator.
   final ElementReactionEngine reactionEngine = ElementReactionEngine();
 
@@ -107,8 +116,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Configurable 2-axis Hive evolution engine.
   final HiveEvolutionEngine hiveEngine;
 
+  /// Anti-RNG 3-card roguelike level-up draft engine.
+  final CardDraftEngine draftEngine;
+
   /// Reactive Hive scan and mutation state for HUD chips and progress bar.
   late final ValueNotifier<HiveScanState> hiveScanNotifier;
+
+  /// Active 3-card draft modal offer, or `null` when closed.
+  final ValueNotifier<List<DraftCard>?> activeDraftOffer =
+      ValueNotifier<List<DraftCard>?>(null);
 
   /// Centralized combat damage, status-tag, and reaction pipeline.
   late final DamageResolver damageResolver;
@@ -145,6 +161,19 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Current immutable [RunState] snapshot.
   RunState get runState => runStateNotifier.value;
+
+  /// Whether combat updates, movement, and cooldowns are currently paused.
+  bool get isSimulationPaused =>
+      runState.status != RunStatus.active ||
+      runState.isPaused ||
+      activeDraftOffer.value != null;
+
+  /// Active weapon fire-rate multiplier (`2.0` during Overdrive Pulse).
+  double get fireRateMultiplier => runState.overdriveUlt.isActive ? 2.0 : 1.0;
+
+  /// Whether any equipped pair of Lv.2+ turrets is ready to fuse.
+  bool get hasEligibleFusionAvailable =>
+      draftEngine.eligibleUnfusedPairs(_buildDraftContext()).isNotEmpty;
 
   /// Elapsed active combat time in seconds.
   double get combatElapsedSeconds => _combatElapsedSeconds;
@@ -843,6 +872,150 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
   }
 
+  /// Sets explicit pause state.
+  void setPaused(bool paused) {
+    runStateNotifier.value = runState.setPaused(paused);
+  }
+
+  /// Toggles explicit pause state.
+  void togglePause() => setPaused(!runState.isPaused);
+
+  /// Toggles simulation speed between `1.0x` and `2.0x`.
+  void toggleGameSpeed() {
+    runStateNotifier.value = runState.toggleGameSpeed();
+  }
+
+  /// Opens a 3-card level-up draft offer (consuming one level-up if ready).
+  void openDraftOffer() {
+    if (runState.canLevelUp) {
+      runStateNotifier.value = runState.consumeLevelUp();
+    }
+    activeDraftOffer.value = draftEngine.generateOffer(_buildDraftContext());
+  }
+
+  /// Applies the draft card at [index] (`0..2`) and resumes combat.
+  void selectDraftCard(int index) {
+    final offer = activeDraftOffer.value;
+    if (offer == null || index < 0 || index >= offer.length) {
+      return;
+    }
+
+    final card = offer[index];
+    switch (card.kind) {
+      case DraftCardKind.newTurret:
+        if (card.targetSlotIndex != null && card.weaponId != null) {
+          equipTurret(
+            card.targetSlotIndex!,
+            card.weaponId!,
+            level: card.nextLevel ?? 1,
+          );
+          telemetryTracker.recordCardPick(card.weaponId!);
+        }
+      case DraftCardKind.weaponUpgrade:
+        if (card.targetSlotIndex != null && card.weaponId != null) {
+          upgradeTurret(card.targetSlotIndex!);
+          telemetryTracker.recordCardPick(card.weaponId!);
+        }
+      case DraftCardKind.guardianAmmo:
+        runStateNotifier.value = runState.applyGuardianAmmo(card.element);
+      case DraftCardKind.fusionCard:
+        if (card.fusionPair != null) {
+          activateFusion(card.fusionPair!.first, card.fusionPair!.second);
+        }
+    }
+
+    activeDraftOffer.value = null;
+    if (autoOpenDraftOnLevelUp && runState.canLevelUp) {
+      openDraftOffer();
+    }
+  }
+
+  /// Spends one free reroll to regenerate the 3-card draft offer.
+  bool rerollDraftOffer() {
+    if (activeDraftOffer.value == null || runState.rerollsRemaining <= 0) {
+      return false;
+    }
+    runStateNotifier.value = runState.decrementReroll();
+    activeDraftOffer.value = draftEngine.generateOffer(_buildDraftContext());
+    return true;
+  }
+
+  /// Triggers Ult 1 (Overdrive Pulse: 2x fire rate for 5s).
+  bool triggerOverdrivePulse() {
+    if (isSimulationPaused || !runState.overdriveUlt.isReady) {
+      return false;
+    }
+    runStateNotifier.value = runState.triggerOverdriveUlt();
+    world.add(
+      ShockwaveRingComponent(
+        center: Vector2(ArenaConstants.guardianX, ArenaConstants.guardianY),
+        color: const Color(0xFF38BDF8),
+        startRadius: 16.0,
+        endRadius: 96.0,
+        durationSeconds: 0.35,
+      ),
+    );
+    _setSynergyCallout('OVERDRIVE PULSE!');
+    return true;
+  }
+
+  /// Triggers Ult 2 (Orbital Shield Repair + EMP Sweep across arena).
+  bool triggerOrbitalSweep() {
+    if (isSimulationPaused || !runState.orbitalUlt.isReady) {
+      return false;
+    }
+    runStateNotifier.value = runState.triggerOrbitalUlt();
+    world.add(
+      ShockwaveRingComponent(
+        center: Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY),
+        color: const Color(0xFF34D399),
+        startRadius: 24.0,
+        endRadius: 360.0,
+        durationSeconds: 0.45,
+        strokeWidth: 4.0,
+      ),
+    );
+
+    for (final enemy in List<EnemyComponent>.of(_activeEnemies)) {
+      if (!enemy.isMounted || enemy.isDead) {
+        continue;
+      }
+      enemy.reveal();
+      enemy.applyKnockback(20.0);
+      enemy.applyHit(
+        DamageRequest(
+          targetEnemyId: enemy.enemyId,
+          baseDamage: 36.0,
+          element: ElementType.electric,
+          appliedStatusTag: StatusTag.shocked,
+          statusDurationSeconds: 3.0,
+          targetX: enemy.position.x,
+          targetY: enemy.position.y,
+        ),
+      );
+    }
+
+    _setSynergyCallout('ORBITAL EMP REPAIR!');
+    return true;
+  }
+
+  DraftContext _buildDraftContext() {
+    return DraftContext(
+      equippedSlots: <int, ({WeaponId weaponId, int level})>{
+        for (final entry in _equippedTurrets.entries)
+          entry.key: (
+            weaponId: entry.value.definition.id,
+            level: entry.value.level,
+          ),
+      },
+      activeFusions: activeFusions,
+      guardianElement: runState.guardianElement,
+      activeDamageMutations: hiveEngine.activeDamageMutations,
+      activeBehavioralMutation: hiveEngine.activeBehavioralMutation,
+      remainingRerolls: runState.rerollsRemaining,
+    );
+  }
+
   /// Handles an enemy killed by Guardian/turret damage.
   void onEnemyDefeated(EnemyComponent enemy) {
     _activeEnemies.remove(enemy);
@@ -855,11 +1028,19 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
           enemy.statuses.hasTag(StatusTag.burning) ||
           enemy.statuses.hasTag(StatusTag.marked),
     );
-    runStateNotifier.value = runState.recordEnemyKill(
+    final nextState = runState.recordEnemyKill(
       enemyId: enemy.enemyId,
       xp: enemy.stats.xpReward,
       scrap: enemy.stats.scrapReward,
+      isMiniBoss: enemy.stats.archetype == EnemyArchetype.miniBoss,
     );
+    runStateNotifier.value = nextState;
+
+    if (autoOpenDraftOnLevelUp &&
+        nextState.canLevelUp &&
+        activeDraftOffer.value == null) {
+      openDraftOffer();
+    }
   }
 
   /// Handles an enemy colliding with the Fortress Dome arc.
@@ -900,12 +1081,23 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _enemySequence = 0;
     _combatElapsedSeconds = 0.0;
     _calloutClearTimer = 0.0;
+    activeDraftOffer.value = null;
     reactionEngine.reset();
     telemetryTracker.reset();
     hiveEngine.reset();
     hiveScanNotifier.value = hiveEngine.scanState;
-    payloadDispatcher.resetCooldowns();
+    payloadDispatcher.clearFusions();
     latestSynergyCallout.value = null;
+
+    for (final slot in _equippedTurrets.keys.toList()) {
+      removeTurret(slot);
+    }
+    for (final entry in initialLoadout.entries) {
+      equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
+    }
+    if (initialLoadout.isNotEmpty) {
+      activateAllEligibleFusions();
+    }
 
     _stageDirector = StageDirector(
       waves: StageWaveCatalog.buildStageWaves(stageNumber: stageNumber),
@@ -916,26 +1108,29 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   @override
   void update(double dt) {
-    super.update(dt);
+    if (isSimulationPaused) {
+      super.update(0.0);
+      return;
+    }
+
+    final scaledDt = dt * runState.gameSpeedMultiplier;
+    super.update(scaledDt);
+
     if (_calloutClearTimer > 0) {
-      _calloutClearTimer -= dt;
+      _calloutClearTimer -= scaledDt;
       if (_calloutClearTimer <= 0) {
         _calloutClearTimer = 0.0;
         latestSynergyCallout.value = null;
       }
     }
 
-    if (runState.status != RunStatus.active) {
-      return;
-    }
-
-    _combatElapsedSeconds += dt;
-    var nextState = runState.tickShieldRegen(dt);
+    _combatElapsedSeconds += scaledDt;
+    var nextState = runState.tickShieldRegen(scaledDt).tickUltimates(scaledDt);
 
     if (autoStartWaves) {
       final previousWave = nextState.currentWave;
       final spawns = _stageDirector.update(
-        dt,
+        scaledDt,
         activeEnemyCount: _activeEnemies.length,
       );
       for (final instruction in spawns) {
@@ -968,6 +1163,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void onRemove() {
     projectilePool.clear();
     particlePool.clear();
+    activeDraftOffer.dispose();
     hiveScanNotifier.dispose();
     latestSynergyCallout.dispose();
     loadoutRevision.dispose();
