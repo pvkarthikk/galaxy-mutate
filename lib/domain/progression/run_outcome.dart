@@ -1,3 +1,6 @@
+import '../combat/element_type.dart';
+import '../hive/mutations.dart';
+import '../hive/telemetry_tracker.dart';
 import '../synergy/fusion_models.dart';
 import 'stage_catalog.dart';
 
@@ -15,6 +18,11 @@ class RunOutcomeSummary {
     required this.clearBonusBlueprints,
     required this.allRunDiscoveredFusions,
     required this.newlyDiscoveredFusions,
+    this.damageByElement = const <ElementType, double>{},
+    this.totalDamageDealt = 0.0,
+    this.triggeredDamageMutations = const <DamageMutationId>[],
+    this.triggeredBehavioralMutation,
+    this.telemetrySnapshot,
   });
 
   /// Stage played in this run (`1..15`).
@@ -47,6 +55,21 @@ class RunOutcomeSummary {
   /// New fusion pairs unlocked in the Codex by this run.
   final Set<WeaponPairKey> newlyDiscoveredFusions;
 
+  /// Total combat damage attributed to each [ElementType].
+  final Map<ElementType, double> damageByElement;
+
+  /// Sum of damage dealt across all elements during the run.
+  final double totalDamageDealt;
+
+  /// Active Axis-1 Damage Mutations triggered during the run.
+  final List<DamageMutationId> triggeredDamageMutations;
+
+  /// Active Axis-2 Behavioral Mutation triggered during the run, if any.
+  final BehavioralMutationId? triggeredBehavioralMutation;
+
+  /// Complete end-of-run telemetry snapshot, if captured.
+  final TelemetrySnapshot? telemetrySnapshot;
+
   /// Total Scrap credited to the player profile.
   int get totalScrapAwarded =>
       runScrapEarned + (isVictory ? clearBonusScrap : 0);
@@ -54,6 +77,17 @@ class RunOutcomeSummary {
   /// Total Blueprints credited to the player profile.
   int get totalBlueprintsAwarded =>
       runBlueprintsEarned + (isVictory ? clearBonusBlueprints : 0);
+
+  /// Normalized damage share in `[0.0, 1.0]` for [element].
+  double damageShareFor(ElementType element) {
+    if (totalDamageDealt <= 0) {
+      return 0.0;
+    }
+    return ((damageByElement[element] ?? 0.0) / totalDamageDealt).clamp(
+      0.0,
+      1.0,
+    );
+  }
 }
 
 /// Pure economy helpers computing end-of-run rewards & 0–2 run curves.
@@ -69,6 +103,10 @@ abstract final class ProgressionEconomy {
     required int runBlueprintsEarned,
     required Set<WeaponPairKey> runDiscoveredFusions,
     Set<WeaponPairKey> previouslyDiscoveredFusions = const <WeaponPairKey>{},
+    TelemetrySnapshot? telemetrySnapshot,
+    List<DamageMutationId> triggeredDamageMutations =
+        const <DamageMutationId>[],
+    BehavioralMutationId? triggeredBehavioralMutation,
   }) {
     final stage = StageCatalog.stageFor(stageNumber);
     final clearScrap = isVictory ? stage.clearBonusScrap : 0;
@@ -76,6 +114,11 @@ abstract final class ProgressionEconomy {
     final newlyDiscovered = runDiscoveredFusions
         .where((pair) => !previouslyDiscoveredFusions.contains(pair))
         .toSet();
+
+    final dmgMap = telemetrySnapshot != null
+        ? telemetrySnapshot.damageByElement
+        : const <ElementType, double>{};
+    final totalDmg = telemetrySnapshot?.totalDamage ?? 0.0;
 
     return RunOutcomeSummary(
       stageNumber: stage.stageNumber,
@@ -90,6 +133,13 @@ abstract final class ProgressionEconomy {
         runDiscoveredFusions,
       ),
       newlyDiscoveredFusions: Set<WeaponPairKey>.unmodifiable(newlyDiscovered),
+      damageByElement: Map<ElementType, double>.unmodifiable(dmgMap),
+      totalDamageDealt: totalDmg,
+      triggeredDamageMutations: List<DamageMutationId>.unmodifiable(
+        triggeredDamageMutations,
+      ),
+      triggeredBehavioralMutation: triggeredBehavioralMutation,
+      telemetrySnapshot: telemetrySnapshot,
     );
   }
 

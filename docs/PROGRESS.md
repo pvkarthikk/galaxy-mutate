@@ -53,5 +53,9 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
   - `lib/data/session_controller.dart`: Manages normal disk saves vs ephemeral God Mode sandbox with runtime invariant guard preventing any disk write in God Mode and clean restoration on exit or restart
   - Engine & UI Combo Lab: Persistent gold HUD border, `[LAB*]` badge, collapsible `GodModeLabBar` (`+FUSION`, `+MUTATE`, `GOD-SHIELD: ON/OFF`), unlimited `(∞)` draft rerolls, and Pause Menu Combo Codex / God Mode controls
   - Verification Gate: Isolation tests proving byte-for-byte disk immutability through full God Mode mutations & simulated restarts, `GodModeLabBar` live interaction tests, `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `flutter build apk --debug`
-- [ ] **Phase 8: Complete 5-Screen Flow, Post-Run Debrief & Game Feel Polish**
+- [x] **Phase 8: Complete 5-Screen Flow, Post-Run Debrief & Game Feel Polish**
+  - `lib/ui/command_hub_screen.dart` & `hive_config_screen.dart`: Stage selector (S-01–S-15), Armory & Meta Upgrades drawer (Upgrades, Chips max 3/3, Blueprint Weapon unlocks), Hive Config presets (`Off`/`Mild`/`Standard`/`Ruthless`) & custom sliders, Combo Codex entry, and explicit `"Session-only — progress not saved"` God Mode switch
+  - `lib/ui/combat_screen.dart` & `post_run_debrief_screen.dart`: Lifecycle auto-pause (`AppLifecycleState.paused`/`inactive`/`hidden`), Android `PopScope` pause-before-exit confirmation, Post-Run Debrief Damage & Mutation Breakdown horizontal bar chart, newly unlocked Codex combos badge, and 1-tap `UPGRADE & RETRY` flow
+  - Procedural Game Feel (`lib/engine/vfx/floating_callout_component.dart`, `aegis_hive_game.dart`): Hit-sparks on impact, damped viewport camera shake (`Viewfinder.position`) on boss crits/reactions/dome hits, and toggleable pooled floating damage & reaction callouts
+  - Verification Gate: `five_screen_flow_test.dart`, `game_feel_test.dart`, `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test` (`89` passing), and `flutter build apk --debug`
 - [ ] **Phase 9: Headless Balance Simulation, Full Regression & Release APK**

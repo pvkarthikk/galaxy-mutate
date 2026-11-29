@@ -140,6 +140,14 @@ class SessionController extends ChangeNotifier {
     await _commitProfile(_profile.updateHiveConfig(nextConfig));
   }
 
+  /// Toggles whether floating combat callouts are enabled.
+  Future<void> setShowFloatingCallouts(bool enabled) async {
+    if (_profile.showFloatingCallouts == enabled) {
+      return;
+    }
+    await _commitProfile(_profile.copyWith(showFloatingCallouts: enabled));
+  }
+
   Future<void> _commitProfile(PlayerProfile next) async {
     if (_isGodMode && _activeRepository.persistsToDisk) {
       throw StateError(

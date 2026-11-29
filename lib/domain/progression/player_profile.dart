@@ -24,6 +24,7 @@ class PlayerProfile {
     required Set<WeaponId> unlockedWeapons,
     required Set<WeaponPairKey> discoveredFusions,
     required this.hiveConfig,
+    this.showFloatingCallouts = true,
     this.totalRunsPlayed = 0,
     this.totalVictories = 0,
   }) : clearedStages = Set<int>.unmodifiable(clearedStages),
@@ -55,6 +56,7 @@ class PlayerProfile {
       ),
       discoveredFusions: const <WeaponPairKey>{},
       hiveConfig: const HiveConfig.standard(),
+      showFloatingCallouts: true,
       totalRunsPlayed: 0,
       totalVictories: 0,
     );
@@ -89,6 +91,7 @@ class PlayerProfile {
       unlockedWeapons: Set<WeaponId>.from(WeaponId.values),
       discoveredFusions: Set<WeaponPairKey>.from(source.discoveredFusions),
       hiveConfig: source.hiveConfig,
+      showFloatingCallouts: source.showFloatingCallouts,
       totalRunsPlayed: source.totalRunsPlayed,
       totalVictories: source.totalVictories,
     );
@@ -217,6 +220,7 @@ class PlayerProfile {
       unlockedWeapons: unlockedWeapons,
       discoveredFusions: discovered,
       hiveConfig: hiveConfig,
+      showFloatingCallouts: json['showFloatingCallouts'] as bool? ?? true,
       totalRunsPlayed: math.max(
         0,
         (json['totalRunsPlayed'] as num?)?.toInt() ?? 0,
@@ -264,6 +268,9 @@ class PlayerProfile {
   /// Player's configured 2-axis Hive difficulty settings.
   final HiveConfig hiveConfig;
 
+  /// Whether floating combat damage/reaction callouts are shown in arena.
+  final bool showFloatingCallouts;
+
   /// Lifetime completed/ended runs.
   final int totalRunsPlayed;
 
@@ -285,6 +292,7 @@ class PlayerProfile {
       unlockedWeapons: Set<WeaponId>.from(unlockedWeapons),
       discoveredFusions: Set<WeaponPairKey>.from(discoveredFusions),
       hiveConfig: HiveConfig.fromJson(hiveConfig.toJson()),
+      showFloatingCallouts: showFloatingCallouts,
       totalRunsPlayed: totalRunsPlayed,
       totalVictories: totalVictories,
     );
@@ -447,6 +455,7 @@ class PlayerProfile {
     Set<WeaponId>? unlockedWeapons,
     Set<WeaponPairKey>? discoveredFusions,
     HiveConfig? hiveConfig,
+    bool? showFloatingCallouts,
     int? totalRunsPlayed,
     int? totalVictories,
   }) {
@@ -468,6 +477,7 @@ class PlayerProfile {
       unlockedWeapons: unlockedWeapons ?? this.unlockedWeapons,
       discoveredFusions: discoveredFusions ?? this.discoveredFusions,
       hiveConfig: hiveConfig ?? this.hiveConfig,
+      showFloatingCallouts: showFloatingCallouts ?? this.showFloatingCallouts,
       totalRunsPlayed: totalRunsPlayed ?? this.totalRunsPlayed,
       totalVictories: totalVictories ?? this.totalVictories,
     );
@@ -496,6 +506,7 @@ class PlayerProfile {
       'unlockedWeapons': sortedWeapons,
       'discoveredFusions': sortedFusions,
       'hiveConfig': hiveConfig.toJson(),
+      'showFloatingCallouts': showFloatingCallouts,
       'totalRunsPlayed': totalRunsPlayed,
       'totalVictories': totalVictories,
     };

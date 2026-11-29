@@ -34,6 +34,7 @@ import 'aegis_hive_world.dart';
 import 'entities/enemy_component.dart';
 import 'entities/guardian_projectile_component.dart';
 import 'vfx/beam_vfx_component.dart';
+import 'vfx/floating_callout_component.dart';
 import 'vfx/hazard_zone_component.dart';
 import 'vfx/pooled_particle_component.dart';
 import 'vfx/pooled_projectile_component.dart';
@@ -52,12 +53,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.runModifiers = const RunModifiers.defaults(),
     Iterable<WeaponPairKey> initialDiscoveredFusions = const <WeaponPairKey>[],
     this.isGodModeSession = false,
+    bool showFloatingCallouts = true,
     this.onRunFinished,
     this.onComboDiscovered,
   }) : _randomSeed = randomSeed,
        _initialDiscoveredFusions = Set<WeaponPairKey>.unmodifiable(
          initialDiscoveredFusions,
        ),
+       _vfxRandom = math.Random((randomSeed ?? 0) + 97),
+       floatingCalloutsEnabled = ValueNotifier<bool>(showFloatingCallouts),
        hiveEngine = HiveEvolutionEngine(config: hiveConfig),
        draftEngine = CardDraftEngine(
          random: randomSeed == null ? null : math.Random(randomSeed + 31),
@@ -181,6 +185,16 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Object pool for spark particles.
   final ParticlePool particlePool = ParticlePool();
 
+  /// Object pool for floating combat damage and reaction callouts.
+  final FloatingCalloutPool floatingCalloutPool = FloatingCalloutPool();
+
+  /// Whether floating combat damage/reaction callouts render inside arena.
+  final ValueNotifier<bool> floatingCalloutsEnabled;
+
+  /// Latest finished run outcome emitted on Victory or Defeat.
+  final ValueNotifier<RunOutcomeSummary?> latestRunOutcome =
+      ValueNotifier<RunOutcomeSummary?>(null);
+
   /// Reactive combat state listened to by the Flutter HUD overlay.
   final ValueNotifier<RunState> runStateNotifier;
 
@@ -198,9 +212,34 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   StageDirector _stageDirector;
   final List<EnemyComponent> _activeEnemies = <EnemyComponent>[];
   final Map<int, TurretComponent> _equippedTurrets = <int, TurretComponent>{};
+  final math.Random _vfxRandom;
   int _enemySequence = 0;
   double _combatElapsedSeconds = 0.0;
   double _calloutClearTimer = 0.0;
+  double _shakeTimeRemaining = 0.0;
+  double _shakeIntensity = 0.0;
+
+  /// Triggers a subtle damped camera shake in viewport coordinates.
+  void triggerCameraShake({
+    double intensity = 4.0,
+    double durationSeconds = 0.16,
+  }) {
+    if (intensity <= 0 || durationSeconds <= 0) {
+      return;
+    }
+    _shakeIntensity = math.max(_shakeIntensity, intensity);
+    _shakeTimeRemaining = math.max(_shakeTimeRemaining, durationSeconds);
+  }
+
+  /// Toggles floating damage and reaction callouts in arena.
+  void toggleFloatingCallouts() {
+    setFloatingCalloutsEnabled(!floatingCalloutsEnabled.value);
+  }
+
+  /// Updates whether floating damage and reaction callouts are enabled.
+  void setFloatingCalloutsEnabled(bool enabled) {
+    floatingCalloutsEnabled.value = enabled;
+  }
 
   /// Current immutable [RunState] snapshot.
   RunState get runState => runStateNotifier.value;
@@ -455,6 +494,34 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
     if (hit.finalDamage > 0) {
       telemetryTracker.recordDamage(hit.element, hit.finalDamage);
+      if (!request.isReactionDamage) {
+        final impactColor = colorForElement(hit.element);
+        particlePool.spawnBurst(
+          world,
+          origin: Vector2(hit.targetX, hit.targetY),
+          color: impactColor,
+          count: hit.isCrit ? 4 : 2,
+          speed: hit.isCrit ? 120.0 : 80.0,
+          radius: hit.isCrit ? 2.6 : 1.9,
+        );
+        if (enemy.stats.isBoss && hit.isCrit) {
+          triggerCameraShake(intensity: 2.8, durationSeconds: 0.10);
+        }
+        if (floatingCalloutsEnabled.value &&
+            hit.finalDamage >= 1.0 &&
+            (hit.isCrit || hit.isKill || enemy.stats.isBoss)) {
+          floatingCalloutPool.spawnCallout(
+            world,
+            text: '${hit.finalDamage.round()}${hit.isCrit ? '!' : ''}',
+            origin: Vector2(
+              hit.targetX + (_vfxRandom.nextDouble() - 0.5) * 14.0,
+              hit.targetY - 12.0,
+            ),
+            color: hit.isCrit ? const Color(0xFFFFD166) : impactColor,
+            fontSize: hit.isCrit ? 12.5 : 10.5,
+          );
+        }
+      }
     }
 
     if (!enemy.isDead) {
@@ -482,9 +549,20 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     required HitEvent hit,
   }) {
     _setSynergyCallout(reaction.spec.displayName);
+    triggerCameraShake(intensity: 3.5, durationSeconds: 0.14);
 
     final origin = Vector2(reaction.x, reaction.y);
     final accent = colorForElement(reaction.spec.elementB);
+    if (floatingCalloutsEnabled.value) {
+      floatingCalloutPool.spawnCallout(
+        world,
+        text: reaction.spec.displayName.toUpperCase(),
+        origin: Vector2(origin.x, origin.y - 18.0),
+        color: accent,
+        fontSize: 11.5,
+        durationSeconds: 0.72,
+      );
+    }
     world.add(
       ShockwaveRingComponent(
         center: origin,
@@ -924,6 +1002,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
     telemetryTracker.recordDomeDamage(amount);
     runStateNotifier.value = runState.applyDomeDamage(amount);
+    if (!runState.godShieldEnabled) {
+      triggerCameraShake(intensity: 4.0, durationSeconds: 0.16);
+    }
     if (world.isLoaded) {
       world.dome.triggerDamagePulse();
     }
@@ -1162,6 +1243,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
             .round();
     final isMiniBoss = enemy.stats.archetype == EnemyArchetype.miniBoss;
     final isStageBoss = enemy.stats.archetype == EnemyArchetype.stageBoss;
+    if (isMiniBoss || isStageBoss) {
+      triggerCameraShake(intensity: 6.5, durationSeconds: 0.24);
+    }
     final blueprints = isStageBoss ? 2 : (isMiniBoss ? 1 : 0);
     final nextState = runState.recordEnemyKill(
       enemyId: enemy.enemyId,
@@ -1194,6 +1278,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     nextState = nextState.applyDomeDamage(domeDmg);
     runStateNotifier.value = nextState;
 
+    if (!runState.godShieldEnabled) {
+      triggerCameraShake(intensity: 4.5, durationSeconds: 0.18);
+    }
     if (world.isLoaded) {
       world.dome.triggerDamagePulse();
     }
@@ -1214,7 +1301,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       runBlueprintsEarned: runState.blueprintsEarned,
       runDiscoveredFusions: discoveryTracker.discoveredPairs,
       previouslyDiscoveredFusions: _initialDiscoveredFusions,
+      telemetrySnapshot: telemetryTracker.snapshot(),
+      triggeredDamageMutations: hiveEngine.activeDamageMutations,
+      triggeredBehavioralMutation: hiveEngine.activeBehavioralMutation,
     );
+    latestRunOutcome.value = outcome;
     onRunFinished?.call(outcome);
   }
 
@@ -1231,7 +1322,8 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
           child is HazardZoneComponent ||
           child is BeamPolylineVfxComponent ||
           child is ShockwaveRingComponent ||
-          child is SparkParticleComponent) {
+          child is SparkParticleComponent ||
+          child is FloatingCalloutComponent) {
         child.removeFromParent();
       }
     }
@@ -1239,7 +1331,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _enemySequence = 0;
     _combatElapsedSeconds = 0.0;
     _calloutClearTimer = 0.0;
+    _shakeTimeRemaining = 0.0;
+    _shakeIntensity = 0.0;
+    camera.viewfinder.position = Vector2.zero();
     _runOutcomeEmitted = false;
+    latestRunOutcome.value = null;
     godShieldNotifier.value = false;
     activeDraftOffer.value = null;
     reactionEngine.reset();
@@ -1280,8 +1376,21 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   @override
   void update(double dt) {
     if (isSimulationPaused) {
+      camera.viewfinder.position = Vector2.zero();
       super.update(0.0);
       return;
+    }
+
+    if (_shakeTimeRemaining > 0) {
+      _shakeTimeRemaining = math.max(0.0, _shakeTimeRemaining - dt);
+      if (_shakeTimeRemaining <= 0) {
+        _shakeIntensity = 0.0;
+        camera.viewfinder.position = Vector2.zero();
+      } else {
+        final offsetX = (_vfxRandom.nextDouble() * 2 - 1) * _shakeIntensity;
+        final offsetY = (_vfxRandom.nextDouble() * 2 - 1) * _shakeIntensity;
+        camera.viewfinder.position = Vector2(offsetX, offsetY);
+      }
     }
 
     final scaledDt = dt * runState.gameSpeedMultiplier;
@@ -1338,6 +1447,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void onRemove() {
     projectilePool.clear();
     particlePool.clear();
+    floatingCalloutPool.clear();
+    floatingCalloutsEnabled.dispose();
+    latestRunOutcome.dispose();
     activeDraftOffer.dispose();
     hiveScanNotifier.dispose();
     latestSynergyCallout.dispose();

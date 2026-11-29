@@ -1,0 +1,148 @@
+import 'dart:math' as math;
+
+import 'package:flame/components.dart';
+import 'package:flutter/painting.dart';
+
+import '../pooling/object_pool.dart';
+
+/// Pooled floating damage number or reaction callout rendered in the Flame world.
+class FloatingCalloutComponent extends PositionComponent {
+  /// Creates an unconfigured [FloatingCalloutComponent] for pooling.
+  FloatingCalloutComponent() : super(anchor: Anchor.center, priority: 35);
+
+  FloatingCalloutPool? _pool;
+  bool _released = true;
+
+  String _text = '';
+  Color _color = const Color(0xFFFFFFFF);
+  double _fontSize = 11.5;
+  double _riseSpeed = 38.0;
+  double _duration = 0.60;
+  double _age = 0.0;
+  int _lastAlphaBucket = -1;
+
+  final TextPainter _painter = TextPainter(
+    textDirection: TextDirection.ltr,
+    textAlign: TextAlign.center,
+  );
+
+  /// Reconfigures this pooled callout before mounting into [world].
+  void configure({
+    required FloatingCalloutPool pool,
+    required String text,
+    required Vector2 startPosition,
+    required Color color,
+    double fontSize = 11.5,
+    double durationSeconds = 0.60,
+    double riseSpeed = 38.0,
+  }) {
+    _pool = pool;
+    _released = false;
+    _text = text;
+    _color = color;
+    _fontSize = fontSize;
+    _duration = math.max(0.15, durationSeconds);
+    _riseSpeed = riseSpeed;
+    _age = 0.0;
+    _lastAlphaBucket = -1;
+    position.setFrom(startPosition);
+    _layoutForAlpha(1.0);
+    size.setValues(_painter.width, _painter.height);
+  }
+
+  void _layoutForAlpha(double alpha) {
+    final bucket = (alpha.clamp(0.0, 1.0) * 10).round();
+    if (bucket == _lastAlphaBucket) {
+      return;
+    }
+    _lastAlphaBucket = bucket;
+    final effectiveAlpha = (bucket / 10.0).clamp(0.0, 1.0);
+    _painter.text = TextSpan(
+      text: _text,
+      style: TextStyle(
+        color: _color.withValues(alpha: effectiveAlpha),
+        fontSize: _fontSize,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.4,
+        shadows: <Shadow>[
+          Shadow(
+            color: const Color(0xFF050814).withValues(alpha: effectiveAlpha),
+            blurRadius: 3.0,
+          ),
+        ],
+      ),
+    );
+    _painter.layout();
+  }
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _age += dt;
+    if (_age >= _duration) {
+      removeFromParent();
+      return;
+    }
+    position.y -= _riseSpeed * dt;
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final t = (_age / _duration).clamp(0.0, 1.0);
+    _layoutForAlpha(1.0 - t);
+    _painter.paint(canvas, Offset.zero);
+  }
+
+  @override
+  void onRemove() {
+    if (!_released && _pool != null) {
+      _released = true;
+      _pool!.release(this);
+    }
+    super.onRemove();
+  }
+}
+
+/// Bounded object pool managing reusable [FloatingCalloutComponent] instances.
+class FloatingCalloutPool {
+  /// Creates a [FloatingCalloutPool] bounded to [maxCapacity].
+  FloatingCalloutPool({int maxCapacity = 48})
+    : _pool = ObjectPool<FloatingCalloutComponent>(
+        factory: FloatingCalloutComponent.new,
+        maxCapacity: maxCapacity,
+      );
+
+  final ObjectPool<FloatingCalloutComponent> _pool;
+
+  /// Number of idle callouts currently held in the pool.
+  int get pooledCount => _pool.pooledCount;
+
+  /// Spawns a rising callout [text] at [origin] in [world].
+  void spawnCallout(
+    World world, {
+    required String text,
+    required Vector2 origin,
+    required Color color,
+    double fontSize = 11.5,
+    double durationSeconds = 0.60,
+    double riseSpeed = 38.0,
+  }) {
+    final callout = _pool.acquire()
+      ..configure(
+        pool: this,
+        text: text,
+        startPosition: origin,
+        color: color,
+        fontSize: fontSize,
+        durationSeconds: durationSeconds,
+        riseSpeed: riseSpeed,
+      );
+    world.add(callout);
+  }
+
+  /// Returns [callout] back to the pool.
+  void release(FloatingCalloutComponent callout) => _pool.release(callout);
+
+  /// Clears all pooled references on disposal.
+  void clear() => _pool.clear();
+}

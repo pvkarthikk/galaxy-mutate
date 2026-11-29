@@ -19,6 +19,9 @@ class CombatHudOverlay extends StatelessWidget {
     required this.game,
     this.onOpenCodex,
     this.onToggleGodMode,
+    this.onToggleFloatingCallouts,
+    this.onExitToHub,
+    this.onOpenDebrief,
   });
 
   /// Hosted Flame game instance.
@@ -29,6 +32,15 @@ class CombatHudOverlay extends StatelessWidget {
 
   /// Optional callback entering/exiting ephemeral God Mode.
   final VoidCallback? onToggleGodMode;
+
+  /// Optional callback persisting/toggling floating callouts.
+  final VoidCallback? onToggleFloatingCallouts;
+
+  /// Optional callback exiting back to Command Hub.
+  final VoidCallback? onExitToHub;
+
+  /// Optional callback opening Post-Run Debrief directly on end-run modal.
+  final VoidCallback? onOpenDebrief;
 
   @override
   Widget build(BuildContext context) {
@@ -140,13 +152,21 @@ class CombatHudOverlay extends StatelessWidget {
                 else if (state.isPaused && state.status == RunStatus.active)
                   _PauseModal(
                     isGodMode: isGodMode,
+                    floatingCalloutsNotifier: game.floatingCalloutsEnabled,
                     onResume: () => game.setPaused(false),
                     onRestart: game.restartRun,
+                    onToggleCallouts:
+                        onToggleFloatingCallouts ?? game.toggleFloatingCallouts,
                     onOpenCodex: onOpenCodex,
                     onToggleGodMode: onToggleGodMode,
+                    onExitToHub: onExitToHub,
                   )
                 else if (state.status != RunStatus.active)
-                  _EndRunModal(state: state, onRestart: game.restartRun),
+                  _EndRunModal(
+                    state: state,
+                    onRestart: game.restartRun,
+                    onOpenDebrief: onOpenDebrief,
+                  ),
               ],
             );
           },
@@ -978,98 +998,133 @@ class _UltimateThumbButton extends StatelessWidget {
 class _PauseModal extends StatelessWidget {
   const _PauseModal({
     required this.isGodMode,
+    required this.floatingCalloutsNotifier,
     required this.onResume,
     required this.onRestart,
+    required this.onToggleCallouts,
     this.onOpenCodex,
     this.onToggleGodMode,
+    this.onExitToHub,
   });
 
   final bool isGodMode;
+  final ValueNotifier<bool> floatingCalloutsNotifier;
   final VoidCallback onResume;
   final VoidCallback onRestart;
+  final VoidCallback onToggleCallouts;
   final VoidCallback? onOpenCodex;
   final VoidCallback? onToggleGodMode;
+  final VoidCallback? onExitToHub;
 
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
       color: const Color(0xAA040712),
       child: Center(
-        child: Container(
-          width: 276.0,
-          padding: const EdgeInsets.all(20.0),
-          decoration: BoxDecoration(
-            color: const Color(0xEE0B142A),
-            borderRadius: BorderRadius.circular(16.0),
-            border: Border.all(
-              color: isGodMode
-                  ? const Color(0xFFFFD166)
-                  : const Color(0xFF38BDF8),
-              width: 1.5,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16.0),
+          child: Container(
+            width: 280.0,
+            padding: const EdgeInsets.all(18.0),
+            decoration: BoxDecoration(
+              color: const Color(0xEE0B142A),
+              borderRadius: BorderRadius.circular(16.0),
+              border: Border.all(
+                color: isGodMode
+                    ? const Color(0xFFFFD166)
+                    : const Color(0xFF38BDF8),
+                width: 1.5,
+              ),
             ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'PAUSED',
-                style: TextStyle(
-                  color: Color(0xFF9EE8FF),
-                  fontSize: 20.0,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.5,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'PAUSED',
+                  style: TextStyle(
+                    color: Color(0xFF9EE8FF),
+                    fontSize: 20.0,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16.0),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: onResume,
-                  child: const Text('RESUME'),
+                const SizedBox(height: 14.0),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: onResume,
+                    child: const Text('RESUME'),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8.0),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: onRestart,
-                  child: const Text('RESTART'),
-                ),
-              ),
-              if (onOpenCodex != null) ...[
                 const SizedBox(height: 8.0),
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton(
-                    onPressed: onOpenCodex,
-                    child: const Text('COMBO CODEX'),
+                    onPressed: onRestart,
+                    child: const Text('RESTART'),
                   ),
                 ),
-              ],
-              if (onToggleGodMode != null) ...[
-                const SizedBox(height: 10.0),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: onToggleGodMode,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFFFD166),
-                      side: const BorderSide(color: Color(0xAAFFD166)),
-                    ),
-                    child: Text(
-                      isGodMode ? 'EXIT GOD MODE' : 'ENTER GOD MODE',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                const SizedBox(height: 8.0),
+                ValueListenableBuilder<bool>(
+                  valueListenable: floatingCalloutsNotifier,
+                  builder: (context, calloutsOn, _) {
+                    return SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        key: const Key('pause_btn_callouts'),
+                        onPressed: onToggleCallouts,
+                        child: Text(
+                          calloutsOn ? 'CALLOUTS: ON' : 'CALLOUTS: OFF',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                if (onOpenCodex != null) ...[
+                  const SizedBox(height: 8.0),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: onOpenCodex,
+                      child: const Text('COMBO CODEX'),
                     ),
                   ),
-                ),
-                const SizedBox(height: 4.0),
-                const Text(
-                  'Session-only — progress not saved',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
-                ),
+                ],
+                if (onExitToHub != null) ...[
+                  const SizedBox(height: 8.0),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: onExitToHub,
+                      child: const Text('COMMAND HUB'),
+                    ),
+                  ),
+                ],
+                if (onToggleGodMode != null) ...[
+                  const SizedBox(height: 10.0),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: onToggleGodMode,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFFFD166),
+                        side: const BorderSide(color: Color(0xAAFFD166)),
+                      ),
+                      child: Text(
+                        isGodMode ? 'EXIT GOD MODE' : 'ENTER GOD MODE',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4.0),
+                  const Text(
+                    'Session-only — progress not saved',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -1078,10 +1133,15 @@ class _PauseModal extends StatelessWidget {
 }
 
 class _EndRunModal extends StatelessWidget {
-  const _EndRunModal({required this.state, required this.onRestart});
+  const _EndRunModal({
+    required this.state,
+    required this.onRestart,
+    this.onOpenDebrief,
+  });
 
   final RunState state;
   final VoidCallback onRestart;
+  final VoidCallback? onOpenDebrief;
 
   @override
   Widget build(BuildContext context) {
@@ -1122,6 +1182,23 @@ class _EndRunModal extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16.0),
+              if (onOpenDebrief != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: onOpenDebrief,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: const Color(0xFF050814),
+                    ),
+                    child: const Text(
+                      'VIEW DEBRIEF',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8.0),
+              ],
               FilledButton(
                 onPressed: onRestart,
                 style: FilledButton.styleFrom(
