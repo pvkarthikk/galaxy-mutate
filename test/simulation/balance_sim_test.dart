@@ -35,6 +35,7 @@ class _SimEnemy {
     required this.damageMultiplier,
     required this.x,
     required this.y,
+    required this.spawnedAtSeconds,
     required this.behavioralMutation,
   }) : hp = maxHp,
        isTargetable =
@@ -46,6 +47,7 @@ class _SimEnemy {
   final double damageMultiplier;
   final double x;
   double y;
+  final double spawnedAtSeconds;
   double hp;
   final BehavioralMutationId? behavioralMutation;
   bool isTargetable;
@@ -75,6 +77,13 @@ class _SimResult {
     required this.elapsedSeconds,
     required this.nonFiniteEvents,
     required this.hitCount,
+    required this.damageByWeapon,
+    required this.totalDamage,
+    required this.dps,
+    required this.averageEnemySurvivalSeconds,
+    required this.reactionTriggerCount,
+    required this.fusionActivationCount,
+    required this.mutationMetrics,
   });
 
   final RunOutcomeSummary outcome;
@@ -82,6 +91,13 @@ class _SimResult {
   final double elapsedSeconds;
   final int nonFiniteEvents;
   final int hitCount;
+  final Map<WeaponId, double> damageByWeapon;
+  final double totalDamage;
+  final double dps;
+  final double averageEnemySurvivalSeconds;
+  final int reactionTriggerCount;
+  final int fusionActivationCount;
+  final MutationEffectivenessMetrics mutationMetrics;
 }
 
 enum _DraftStrategy { optimalCounter, stubbornSingleElement }
@@ -91,12 +107,14 @@ _SimResult _simulateStage({
   required PlayerProfile profile,
   required _DraftStrategy strategy,
   int seed = 42,
+  HiveConfig hiveConfig = const HiveConfig.standard(),
+  Map<int, ({WeaponId weaponId, int level})>? startingLoadout,
 }) {
   final modifiers = RunModifiers.fromProfile(profile);
   final stageDef = StageCatalog.stageFor(stageNumber);
   final waves = StageWaveCatalog.buildStageWaves(stageNumber: stageNumber);
   final director = StageDirector(waves: waves, seed: seed);
-  final hiveEngine = HiveEvolutionEngine(config: const HiveConfig.standard());
+  final hiveEngine = HiveEvolutionEngine(config: hiveConfig);
   final telemetry = TelemetryTracker();
   final reactionEngine = ElementReactionEngine();
   final discoveryTracker = ComboDiscoveryTracker(
@@ -124,7 +142,28 @@ _SimResult _simulateStage({
   );
 
   final turrets = <int, _SimTurret>{};
-  if (modifiers.hasTurretStartChip) {
+  if (startingLoadout != null) {
+    for (final entry in startingLoadout.entries) {
+      turrets[entry.key] = _SimTurret(
+        slot: entry.key,
+        weaponId: entry.value.weaponId,
+        level: entry.value.level,
+      );
+    }
+    final list = turrets.values.toList(growable: false);
+    for (var i = 0; i < list.length; i++) {
+      for (var j = i + 1; j < list.length; j++) {
+        if (FusionCatalog.isEligiblePair(
+          a: list[i].weaponId,
+          levelA: list[i].level,
+          b: list[j].weaponId,
+          levelB: list[j].level,
+        )) {
+          payloadDispatcher.activateFusion(list[i].weaponId, list[j].weaponId);
+        }
+      }
+    }
+  } else if (modifiers.hasTurretStartChip) {
     turrets[1] = _SimTurret(
       slot: 1,
       weaponId: modifiers.starterTurretWeapon,
@@ -133,12 +172,16 @@ _SimResult _simulateStage({
   }
 
   final enemies = <_SimEnemy>[];
+  final damageByWeapon = <WeaponId, double>{};
   var enemySeq = 0;
   var guardianCooldown = 0.0;
   var elapsed = 0.0;
   var peakEnemies = 0;
   var nonFiniteCount = 0;
   var hitCount = 0;
+  var totalDamage = 0.0;
+  var totalEnemySurvivalSeconds = 0.0;
+  var killedEnemies = 0;
   const dt = 0.10;
   const maxSeconds = 360.0;
 
@@ -164,6 +207,11 @@ _SimResult _simulateStage({
     }
     if (hit.finalDamage > 0) {
       telemetry.recordDamage(hit.element, hit.finalDamage);
+      totalDamage += hit.finalDamage;
+      if (hit.sourceWeaponId != null) {
+        damageByWeapon[hit.sourceWeaponId!] =
+            (damageByWeapon[hit.sourceWeaponId!] ?? 0.0) + hit.finalDamage;
+      }
       target.hp -= hit.finalDamage;
     }
 
@@ -307,6 +355,7 @@ _SimResult _simulateStage({
               ins.normalizedX *
                   (ArenaConstants.spawnMaxX - ArenaConstants.spawnMinX),
           y: ArenaConstants.spawnY,
+          spawnedAtSeconds: elapsed,
           behavioralMutation: hiveEngine.activeBehavioralMutation,
         ),
       );
@@ -458,6 +507,11 @@ _SimResult _simulateStage({
         }
       }
       if (e.isDead) {
+        killedEnemies++;
+        totalEnemySurvivalSeconds += math.max(
+          0.0,
+          elapsed - e.spawnedAtSeconds,
+        );
         telemetry.recordKill(
           y: e.y,
           wasFocused: false,
@@ -576,6 +630,15 @@ _SimResult _simulateStage({
     elapsedSeconds: elapsed,
     nonFiniteEvents: nonFiniteCount,
     hitCount: hitCount,
+    damageByWeapon: Map<WeaponId, double>.unmodifiable(damageByWeapon),
+    totalDamage: totalDamage,
+    dps: elapsed > 0 ? totalDamage / elapsed : 0.0,
+    averageEnemySurvivalSeconds: killedEnemies > 0
+        ? totalEnemySurvivalSeconds / killedEnemies
+        : 0.0,
+    reactionTriggerCount: reactionEngine.totalTriggers,
+    fusionActivationCount: payloadDispatcher.totalActivations,
+    mutationMetrics: hiveEngine.effectivenessMetrics,
   );
 }
 
@@ -750,6 +813,135 @@ void main() {
           profile.applyRunOutcome(counterClear.outcome),
         );
       }
+    });
+
+    test('multi-build pair matrix maintains bounded DPS spread and active synergies across seeds', () {
+      const pairs = <(WeaponId, WeaponId)>[
+        (WeaponId.aeroShotgun, WeaponId.flamewheel),
+        (WeaponId.hyperRailgun, WeaponId.teslaCoil),
+        (WeaponId.skyBarrage, WeaponId.prismLaser),
+        (WeaponId.stormSpire, WeaponId.hivePod),
+        (WeaponId.focusBeam, WeaponId.gravityVortex),
+      ];
+      const seeds = <int>[1001, 1002, 1003];
+
+      final meanDpsByPair = <double>[];
+      for (final (weaponA, weaponB) in pairs) {
+        var dpsSum = 0.0;
+        var wins = 0;
+        var totalReactions = 0;
+        var totalFusions = 0;
+
+        for (final seed in seeds) {
+          final sim = _simulateStage(
+            stageNumber: 1,
+            profile: PlayerProfile.initial(),
+            strategy: _DraftStrategy.optimalCounter,
+            seed: seed,
+            hiveConfig: const HiveConfig.standard(),
+            startingLoadout: <int, ({WeaponId weaponId, int level})>{
+              1: (weaponId: weaponA, level: 2),
+              2: (weaponId: weaponB, level: 2),
+            },
+          );
+          expect(sim.nonFiniteEvents, equals(0));
+          expect(sim.totalDamage, greaterThan(0.0));
+          expect(sim.dps, greaterThan(0.0));
+          expect(sim.averageEnemySurvivalSeconds, greaterThan(0.0));
+          expect(sim.reactionTriggerCount, greaterThan(0));
+          expect(sim.fusionActivationCount, greaterThan(0));
+          expect(sim.damageByWeapon[weaponA] ?? 0.0, greaterThan(0.0));
+          expect(sim.damageByWeapon[weaponB] ?? 0.0, greaterThan(0.0));
+
+          dpsSum += sim.dps;
+          if (sim.outcome.isVictory) wins++;
+          totalReactions += sim.reactionTriggerCount;
+          totalFusions += sim.fusionActivationCount;
+        }
+
+        final meanDps = dpsSum / seeds.length;
+        meanDpsByPair.add(meanDps);
+        // Emit concise automated balance summary for verification logs.
+        // ignore: avoid_print
+        print(
+          '[BALANCE] ${weaponA.name}+${weaponB.name}: '
+          'win=$wins/${seeds.length} meanDPS=${meanDps.toStringAsFixed(1)} '
+          'rx=${(totalReactions / seeds.length).toStringAsFixed(1)} '
+          'fus=${(totalFusions / seeds.length).toStringAsFixed(1)}',
+        );
+      }
+
+      final minDps = meanDpsByPair.reduce(math.min);
+      final maxDps = meanDpsByPair.reduce(math.max);
+      expect(
+        maxDps / minDps,
+        lessThan(3.5),
+        reason: 'Build DPS outlier spread too wide: min=$minDps, max=$maxDps',
+      );
+    });
+
+    test('4-preset progression (off, mild, standard, ruthless) scales mutation adaptation safely', () {
+      final configs = <HiveConfig>[
+        const HiveConfig.off(),
+        const HiveConfig.mild(),
+        const HiveConfig.standard(),
+        const HiveConfig.ruthless(),
+      ];
+
+      final results = <HiveDifficultyPreset, _SimResult>{};
+      for (final cfg in configs) {
+        final sim = _simulateStage(
+          stageNumber: 1,
+          profile: PlayerProfile.initial(),
+          strategy: _DraftStrategy.optimalCounter,
+          seed: 777,
+          hiveConfig: cfg,
+        );
+        expect(sim.nonFiniteEvents, equals(0));
+        expect(sim.totalDamage, greaterThan(0.0));
+        results[cfg.preset] = sim;
+      }
+
+      final off = results[HiveDifficultyPreset.off]!;
+      final mild = results[HiveDifficultyPreset.mild]!;
+      final standard = results[HiveDifficultyPreset.standard]!;
+      final ruthless = results[HiveDifficultyPreset.ruthless]!;
+
+      expect(off.mutationMetrics.adaptationCount, equals(0));
+      expect(mild.mutationMetrics.adaptationCount, greaterThanOrEqualTo(1));
+      expect(standard.mutationMetrics.adaptationCount, greaterThanOrEqualTo(1));
+      expect(ruthless.mutationMetrics.adaptationCount, greaterThanOrEqualTo(1));
+      expect(
+        ruthless.mutationMetrics.damageMitigated,
+        greaterThanOrEqualTo(mild.mutationMetrics.damageMitigated),
+      );
+    });
+
+    test('identical simulation seeds yield bit-identical combat metrics', () {
+      final runA = _simulateStage(
+        stageNumber: 1,
+        profile: PlayerProfile.initial(),
+        strategy: _DraftStrategy.optimalCounter,
+        seed: 2026,
+      );
+      final runB = _simulateStage(
+        stageNumber: 1,
+        profile: PlayerProfile.initial(),
+        strategy: _DraftStrategy.optimalCounter,
+        seed: 2026,
+      );
+
+      expect(runA.outcome.isVictory, equals(runB.outcome.isVictory));
+      expect(runA.outcome.waveReached, equals(runB.outcome.waveReached));
+      expect(
+        runA.outcome.enemiesDefeated,
+        equals(runB.outcome.enemiesDefeated),
+      );
+      expect(runA.hitCount, equals(runB.hitCount));
+      expect(runA.reactionTriggerCount, equals(runB.reactionTriggerCount));
+      expect(runA.fusionActivationCount, equals(runB.fusionActivationCount));
+      expect(runA.totalDamage, equals(runB.totalDamage));
+      expect(runA.elapsedSeconds, equals(runB.elapsedSeconds));
     });
   });
 }

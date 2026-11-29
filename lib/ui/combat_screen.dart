@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
 import '../domain/combat/run_state.dart';
+import '../domain/progression/daily_challenge.dart';
 import '../domain/progression/run_outcome.dart';
 import '../domain/progression/stage_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
@@ -19,11 +20,16 @@ class CombatScreen extends StatefulWidget {
   const CombatScreen({
     super.key,
     required this.sessionController,
+    this.dailyChallenge,
     this.gameFactory,
   });
 
   /// Active session controller managing save state or ephemeral God Mode.
   final SessionController sessionController;
+
+  /// Optional Daily Seeded Challenge configuration overriding stage, seed,
+  /// Hive rules, and starting loadout.
+  final DailyChallengeSpec? dailyChallenge;
 
   /// Optional custom game factory used by deterministic widget tests.
   final AegisHiveGame Function()? gameFactory;
@@ -50,29 +56,38 @@ class _CombatScreenState extends State<CombatScreen>
     _navigatedToDebrief = false;
     final session = widget.sessionController;
     final profile = session.profile;
+    final challenge = widget.dailyChallenge;
+    final effectiveStage = challenge?.stageNumber ?? profile.selectedStage;
 
     _game =
         widget.gameFactory?.call() ??
         AegisHiveGame(
-          stageNumber: profile.selectedStage,
-          hiveConfig: profile.hiveConfig,
-          runModifiers: session.currentRunModifiers,
+          stageNumber: effectiveStage,
+          randomSeed: challenge?.seed,
+          hiveConfig: challenge?.hiveConfig ?? profile.hiveConfig,
+          runModifiers: challenge != null
+              ? challenge.applyTo(session.currentRunModifiers)
+              : session.currentRunModifiers,
           initialDiscoveredFusions: profile.discoveredFusions,
           isGodModeSession: session.isGodMode,
           showFloatingCallouts: profile.showFloatingCallouts,
-          initialLoadout: session.isGodMode
-              ? const <int, ({WeaponId weaponId, int level})>{
-                  1: (weaponId: WeaponId.aeroShotgun, level: 2),
-                  2: (weaponId: WeaponId.flamewheel, level: 2),
-                }
-              : const <int, ({WeaponId weaponId, int level})>{},
+          reducedVfx: profile.reducedVfx,
+          dailyChallengeDateKey: challenge?.dateKey,
+          initialLoadout: challenge != null
+              ? challenge.starterLoadout
+              : (session.isGodMode
+                    ? const <int, ({WeaponId weaponId, int level})>{
+                        1: (weaponId: WeaponId.aeroShotgun, level: 2),
+                        2: (weaponId: WeaponId.flamewheel, level: 2),
+                      }
+                    : const <int, ({WeaponId weaponId, int level})>{}),
           onComboDiscovered: (event) =>
               unawaited(session.recordComboDiscovery(event.pairKey)),
         );
 
     _game.latestRunOutcome.addListener(_onOutcomeChanged);
     _widgetKey = ValueKey<String>(
-      'combat_${session.isGodMode}_${profile.selectedStage}_${_recreateCounter++}',
+      'combat_${session.isGodMode}_${challenge?.dateKey ?? 'campaign'}_${effectiveStage}_${_recreateCounter++}',
     );
   }
 
@@ -107,13 +122,15 @@ class _CombatScreenState extends State<CombatScreen>
               MaterialPageRoute<void>(
                 builder: (_) => CombatScreen(
                   sessionController: widget.sessionController,
+                  dailyChallenge: widget.dailyChallenge,
                   gameFactory: widget.gameFactory,
                 ),
               ),
             );
           },
           onNextStage:
-              outcome.isVictory &&
+              widget.dailyChallenge == null &&
+                  outcome.isVictory &&
                   outcome.stageNumber < StageCatalog.totalStages
               ? () async {
                   await widget.sessionController.selectStage(
@@ -189,6 +206,10 @@ class _CombatScreenState extends State<CombatScreen>
           game: _game,
           gameWidgetKey: _widgetKey,
           onOpenCodex: () {
+            if (_game.runState.status == RunStatus.active &&
+                !_game.runState.isPaused) {
+              _game.setPaused(true);
+            }
             Navigator.of(context).push<void>(
               MaterialPageRoute<void>(
                 builder: (_) => ComboCodexScreen(
@@ -205,6 +226,14 @@ class _CombatScreenState extends State<CombatScreen>
             unawaited(
               widget.sessionController.setShowFloatingCallouts(
                 _game.floatingCalloutsEnabled.value,
+              ),
+            );
+          },
+          onToggleReducedVfx: () {
+            _game.toggleReducedVfx();
+            unawaited(
+              widget.sessionController.setReducedVfx(
+                _game.reducedVfxEnabled.value,
               ),
             );
           },

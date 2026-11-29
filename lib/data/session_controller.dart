@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../domain/hive/hive_config.dart';
@@ -22,12 +24,26 @@ class SessionController extends ChangeNotifier {
   PlayerProfile _profile = PlayerProfile.initial();
   bool _isGodMode = false;
   bool _initialized = false;
+  int _sessionEpoch = 0;
+  Object? _lastStorageError;
+  Future<void> _serialQueue = Future<void>.value();
 
   /// Whether the app is currently inside an ephemeral God Mode session.
   bool get isGodMode => _isGodMode;
 
   /// Whether [initialize] has completed at least once.
   bool get isInitialized => _initialized;
+
+  /// Latest non-fatal persistence error encountered during disk saves, if any.
+  Object? get lastStorageError => _lastStorageError;
+
+  /// Clears [lastStorageError] after the UI acknowledges it.
+  void clearStorageError() {
+    if (_lastStorageError != null) {
+      _lastStorageError = null;
+      notifyListeners();
+    }
+  }
 
   /// Active repository (either disk-backed in normal mode or no-op in God Mode).
   SaveRepository get activeRepository => _activeRepository;
@@ -39,36 +55,63 @@ class SessionController extends ChangeNotifier {
   RunModifiers get currentRunModifiers =>
       RunModifiers.fromProfile(_profile, infiniteRerolls: _isGodMode);
 
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _serialQueue = _serialQueue.then((_) async {
+      try {
+        final result = await action();
+        if (!completer.isCompleted) {
+          completer.complete(result);
+        }
+      } on Object catch (error, stackTrace) {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      }
+    });
+    return completer.future;
+  }
+
   /// Boots cleanly in normal mode from [diskRepository].
-  Future<void> initialize() async {
-    _isGodMode = false;
-    _activeRepository = _diskRepository;
-    _profile = await _diskRepository.loadProfile();
-    _initialized = true;
-    notifyListeners();
+  Future<void> initialize() {
+    return _enqueue(() async {
+      _sessionEpoch++;
+      _isGodMode = false;
+      _lastStorageError = null;
+      _activeRepository = _diskRepository;
+      _profile = await _diskRepository.loadProfile();
+      _initialized = true;
+      notifyListeners();
+    });
   }
 
   /// Enters ephemeral God Mode using an in-memory sandbox clone and
   /// [NoOpSaveRepository], performing zero disk I/O.
-  Future<void> enterGodMode() async {
-    if (_isGodMode) {
-      return;
-    }
-    _activeRepository = NoOpSaveRepository.fromProfile(_profile);
-    _profile = await _activeRepository.loadProfile();
-    _isGodMode = true;
-    notifyListeners();
+  Future<void> enterGodMode() {
+    return _enqueue(() async {
+      if (_isGodMode) {
+        return;
+      }
+      _sessionEpoch++;
+      _activeRepository = NoOpSaveRepository.fromProfile(_profile);
+      _profile = await _activeRepository.loadProfile();
+      _isGodMode = true;
+      notifyListeners();
+    });
   }
 
   /// Exits God Mode, discards all sandbox mutations, and restores real disk save.
-  Future<void> exitGodMode() async {
-    if (!_isGodMode) {
-      return;
-    }
-    _activeRepository = _diskRepository;
-    _profile = await _diskRepository.loadProfile();
-    _isGodMode = false;
-    notifyListeners();
+  Future<void> exitGodMode() {
+    return _enqueue(() async {
+      if (!_isGodMode) {
+        return;
+      }
+      _sessionEpoch++;
+      _activeRepository = _diskRepository;
+      _profile = await _diskRepository.loadProfile();
+      _isGodMode = false;
+      notifyListeners();
+    });
   }
 
   /// Toggles between normal persisted mode and ephemeral God Mode.
@@ -82,80 +125,110 @@ class SessionController extends ChangeNotifier {
 
   /// Records a completed/failed combat run outcome via [activeRepository].
   Future<void> recordRunOutcome(RunOutcomeSummary outcome) async {
-    await _commitProfile(_profile.applyRunOutcome(outcome));
+    await _commitProfile(() => _profile.applyRunOutcome(outcome));
   }
 
   /// Persists a newly discovered Layer-2 fusion pair via [activeRepository].
   Future<void> recordComboDiscovery(WeaponPairKey pairKey) async {
-    if (_profile.discoveredFusions.contains(pairKey)) {
-      return;
-    }
-    await _commitProfile(
-      _profile.mergeDiscoveredFusions(<WeaponPairKey>[pairKey]),
-    );
+    await _commitProfile(() {
+      if (_profile.discoveredFusions.contains(pairKey)) {
+        return null;
+      }
+      return _profile.mergeDiscoveredFusions(<WeaponPairKey>[pairKey]);
+    });
   }
 
   /// Purchases one level of permanent upgrade [id].
   Future<void> purchaseUpgrade(PermanentUpgradeId id) async {
-    final next = _profile.purchaseUpgrade(id);
-    if (!identical(next, _profile)) {
-      await _commitProfile(next);
-    }
+    await _commitProfile(() {
+      final next = _profile.purchaseUpgrade(id);
+      return identical(next, _profile) ? null : next;
+    });
   }
 
   /// Unlocks Chip [id] with Scrap.
   Future<void> unlockChip(ChipId id) async {
-    final next = _profile.unlockChip(id);
-    if (!identical(next, _profile)) {
-      await _commitProfile(next);
-    }
+    await _commitProfile(() {
+      final next = _profile.unlockChip(id);
+      return identical(next, _profile) ? null : next;
+    });
   }
 
   /// Toggles equipping an unlocked Chip [id].
   Future<void> toggleEquipChip(ChipId id) async {
-    final next = _profile.toggleEquipChip(id);
-    if (!identical(next, _profile)) {
-      await _commitProfile(next);
-    }
+    await _commitProfile(() {
+      final next = _profile.toggleEquipChip(id);
+      return identical(next, _profile) ? null : next;
+    });
   }
 
   /// Unlocks [weaponId] with Blueprints.
   Future<void> unlockWeapon(WeaponId weaponId) async {
-    final next = _profile.unlockWeapon(weaponId);
-    if (!identical(next, _profile)) {
-      await _commitProfile(next);
-    }
+    await _commitProfile(() {
+      final next = _profile.unlockWeapon(weaponId);
+      return identical(next, _profile) ? null : next;
+    });
   }
 
   /// Selects campaign stage [stageNumber].
   Future<void> selectStage(int stageNumber) async {
-    final next = _profile.selectStage(stageNumber);
-    if (next.selectedStage != _profile.selectedStage) {
-      await _commitProfile(next);
-    }
+    await _commitProfile(() {
+      final next = _profile.selectStage(stageNumber);
+      return next.selectedStage != _profile.selectedStage ? next : null;
+    });
   }
 
   /// Updates persistent Hive evolution difficulty configuration.
   Future<void> updateHiveConfig(HiveConfig nextConfig) async {
-    await _commitProfile(_profile.updateHiveConfig(nextConfig));
+    await _commitProfile(() => _profile.updateHiveConfig(nextConfig));
   }
 
   /// Toggles whether floating combat callouts are enabled.
   Future<void> setShowFloatingCallouts(bool enabled) async {
-    if (_profile.showFloatingCallouts == enabled) {
-      return;
-    }
-    await _commitProfile(_profile.copyWith(showFloatingCallouts: enabled));
+    await _commitProfile(() {
+      if (_profile.showFloatingCallouts == enabled) {
+        return null;
+      }
+      return _profile.copyWith(showFloatingCallouts: enabled);
+    });
   }
 
-  Future<void> _commitProfile(PlayerProfile next) async {
-    if (_isGodMode && _activeRepository.persistsToDisk) {
-      throw StateError(
-        'Invariant violated: disk repository cannot write during God Mode.',
-      );
-    }
-    _profile = next;
-    await _activeRepository.saveProfile(_profile);
-    notifyListeners();
+  /// Toggles reduced-motion / reduced-particle accessibility mode.
+  Future<void> setReducedVfx(bool enabled) async {
+    await _commitProfile(() {
+      if (_profile.reducedVfx == enabled) {
+        return null;
+      }
+      return _profile.copyWith(reducedVfx: enabled);
+    });
+  }
+
+  Future<void> _commitProfile(PlayerProfile? Function() transform) {
+    return _enqueue(() async {
+      final epoch = _sessionEpoch;
+      final repo = _activeRepository;
+      final godMode = _isGodMode;
+      if (godMode && repo.persistsToDisk) {
+        throw StateError(
+          'Invariant violated: disk repository cannot write during God Mode.',
+        );
+      }
+
+      final next = transform();
+      if (next == null) {
+        return;
+      }
+
+      _profile = next;
+      try {
+        await repo.saveProfile(next);
+        if (epoch == _sessionEpoch) {
+          _lastStorageError = null;
+        }
+      } on Object catch (error) {
+        _lastStorageError = error;
+      }
+      notifyListeners();
+    });
   }
 }

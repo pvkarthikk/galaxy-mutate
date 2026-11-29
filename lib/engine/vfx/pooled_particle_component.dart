@@ -43,13 +43,16 @@ class SparkParticleComponent extends PositionComponent {
   @override
   void update(double dt) {
     super.update(dt);
+    if (dt <= 0) {
+      return;
+    }
     _age += dt;
     if (_age >= _lifetime) {
       removeFromParent();
       return;
     }
     position.addScaled(_velocity, dt);
-    _velocity.scale(0.92);
+    _velocity.scale(math.exp(-5.0 * dt));
   }
 
   @override
@@ -63,10 +66,14 @@ class SparkParticleComponent extends PositionComponent {
 
   @override
   void onRemove() {
-    if (!_released && _pool != null) {
+    final pool = _pool;
+    if (!_released && pool != null) {
       _released = true;
-      _pool!.release(this);
+      pool.release(this);
     }
+    _pool = null;
+    _age = 0.0;
+    _velocity.setZero();
     super.onRemove();
   }
 }
@@ -85,6 +92,24 @@ class ParticlePool {
 
   /// Current number of idle pooled particles.
   int get pooledCount => _pool.pooledCount;
+
+  /// Current number of active checked-out particles.
+  int get activeCount => _pool.activeCount;
+
+  /// Total particle instances allocated by this pool.
+  int get totalCreated => _pool.totalCreated;
+
+  /// Total particle acquisitions requested from this pool.
+  int get totalAcquires => _pool.totalAcquires;
+
+  /// Number of particle acquisitions satisfied from idle pool stock.
+  int get poolHits => _pool.poolHits;
+
+  /// Peak concurrent active particles observed.
+  int get peakActiveCount => _pool.peakActiveCount;
+
+  /// Pool reuse hit rate in `[0.0, 1.0]`.
+  double get hitRate => _pool.hitRate;
 
   /// Emits [count] radial sparks at [origin] into [world].
   void spawnBurst(

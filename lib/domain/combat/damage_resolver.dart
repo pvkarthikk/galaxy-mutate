@@ -76,11 +76,17 @@ class DamageResolver {
       damage *= fracturedDamageMultiplier;
     }
     if (hiveEngine != null) {
+      final preMutationDamage = damage;
       damage *= hiveEngine!.damageMultiplierFor(request.element);
       if (counterWeaknessBonusMultiplier > 1.0 &&
           hiveEngine!.isWeaknessElement(request.element)) {
         damage *= counterWeaknessBonusMultiplier;
       }
+      hiveEngine!.recordDamageOutcome(
+        element: request.element,
+        preMutationDamage: preMutationDamage,
+        postMutationDamage: damage,
+      );
     }
 
     var triggeredReactions = const <ElementReactionTrigger>[];

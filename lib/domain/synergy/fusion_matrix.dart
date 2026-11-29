@@ -293,11 +293,30 @@ class PayloadDispatcher {
   /// Hard recursion depth cap preventing infinite payload cascades.
   static const int maxDepth = 1;
 
+  /// Maximum donated mini-payloads spawned from a single hit event.
+  static const int maxPayloadsPerHit = 3;
+
+  /// Maximum entries retained in [recentChainLog].
+  static const int maxChainLogEntries = 12;
+
   /// Optional tracker notified whenever a fusion triggers.
   final ComboDiscoveryTracker? discoveryTracker;
 
   final Set<WeaponPairKey> _activeFusions = <WeaponPairKey>{};
   final Map<String, double> _lastTriggerTimeByLink = <String, double>{};
+  final Map<String, int> _activationCountsByLink = <String, int>{};
+  final List<String> _recentChainLog = <String>[];
+  int _totalActivations = 0;
+
+  /// Total Layer-2 donated mini-payload activations in this run.
+  int get totalActivations => _totalActivations;
+
+  /// Activation counts keyed by directional `'<trigger>-><payload>'` link.
+  Map<String, int> get activationCountsByLink =>
+      Map<String, int>.unmodifiable(_activationCountsByLink);
+
+  /// Recent directional fusion chain log for debug inspection.
+  List<String> get recentChainLog => List<String>.unmodifiable(_recentChainLog);
 
   /// Read-only view of currently active fusion pairs.
   Set<WeaponPairKey> get activeFusions =>
@@ -319,10 +338,13 @@ class PayloadDispatcher {
     return _activeFusions.remove(WeaponPairKey(a, b));
   }
 
-  /// Clears active fusions and rate-limit cooldowns.
+  /// Clears active fusions, rate-limit cooldowns, and telemetry metrics.
   void clearFusions() {
     _activeFusions.clear();
     _lastTriggerTimeByLink.clear();
+    _activationCountsByLink.clear();
+    _recentChainLog.clear();
+    _totalActivations = 0;
   }
 
   /// Clears rate-limit timers while keeping active fusions intact.
@@ -342,6 +364,7 @@ class PayloadDispatcher {
       return const <PayloadSpawnCommand>[];
     }
 
+    final safeElapsed = elapsedTimeSeconds.isFinite ? elapsedTimeSeconds : 0.0;
     final commands = <PayloadSpawnCommand>[];
     final baseForScaling = event.rawDamage > 0
         ? event.rawDamage
@@ -350,7 +373,19 @@ class PayloadDispatcher {
       return const <PayloadSpawnCommand>[];
     }
 
-    for (final pairKey in _activeFusions) {
+    // Sort active fusions deterministically so command order and maxPayloadsPerHit
+    // selection do not depend on activation order or hash set order.
+    final sortedPairs = _activeFusions.toList(growable: false)
+      ..sort((a, b) {
+        final cmp = a.first.index.compareTo(b.first.index);
+        return cmp != 0 ? cmp : a.second.index.compareTo(b.second.index);
+      });
+    final emittedLinks = <String>{};
+
+    for (final pairKey in sortedPairs) {
+      if (commands.length >= maxPayloadsPerHit) {
+        break;
+      }
       final partner = pairKey.partnerOf(source);
       if (partner == null) {
         continue;
@@ -358,15 +393,29 @@ class PayloadDispatcher {
 
       final directional = FusionCatalog.directionalFor(source, partner);
       final linkKey = '${source.name}->${partner.name}';
+      if (!emittedLinks.add(linkKey)) {
+        continue;
+      }
       final lastTrigger = _lastTriggerTimeByLink[linkKey];
       if (lastTrigger != null &&
-          elapsedTimeSeconds - lastTrigger + 1e-9 <
-              directional.cooldownSeconds) {
+          safeElapsed - lastTrigger + 1e-9 < directional.cooldownSeconds) {
         continue;
       }
 
-      _lastTriggerTimeByLink[linkKey] = elapsedTimeSeconds;
+      _lastTriggerTimeByLink[linkKey] = safeElapsed;
+      _totalActivations++;
+      _activationCountsByLink[linkKey] =
+          (_activationCountsByLink[linkKey] ?? 0) + 1;
+
+      final triggerDef = WeaponCatalog.definitionFor(source);
       final partnerDef = WeaponCatalog.definitionFor(partner);
+      _recentChainLog.add(
+        '${triggerDef.shortCode}->${partnerDef.shortCode} (${directional.name})',
+      );
+      if (_recentChainLog.length > maxChainLogEntries) {
+        _recentChainLog.removeAt(0);
+      }
+
       final scaledDamage = math.max(
         4.0,
         baseForScaling * directional.payloadDamageRatio,
@@ -376,7 +425,7 @@ class PayloadDispatcher {
         pairKey: pairKey,
         triggerWeapon: source,
         payloadWeapon: partner,
-        elapsedTimeSeconds: elapsedTimeSeconds,
+        elapsedTimeSeconds: safeElapsed,
       );
 
       commands.add(

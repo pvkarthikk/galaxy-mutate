@@ -51,16 +51,15 @@ class GuardianWeaponComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
+    if (dt <= 0 || game.isSimulationPaused) {
+      return;
+    }
     _animTime += dt;
     if (_muzzleFlashTimer > 0) {
       _muzzleFlashTimer = math.max(0.0, _muzzleFlashTimer - dt);
     }
     if (_recoilOffset > 0) {
       _recoilOffset = math.max(0.0, _recoilOffset - 28.0 * dt);
-    }
-
-    if (game.isSimulationPaused) {
-      return;
     }
 
     _cooldownSeconds = math.max(
@@ -86,6 +85,15 @@ class GuardianWeaponComponent extends PositionComponent
     }
   }
 
+  /// Resets weapon cooldown, aim angle, and animation timers for a new run.
+  void reset() {
+    _cooldownSeconds = 0.0;
+    _muzzleFlashTimer = 0.0;
+    _recoilOffset = 0.0;
+    _animTime = 0.0;
+    angle = 0.0;
+  }
+
   void _fireAt(EnemyComponent target) {
     final dir = target.position - position;
     if (dir.length2 <= 1e-6) {
@@ -107,6 +115,7 @@ class GuardianWeaponComponent extends PositionComponent
       element: state.guardianElement,
       applyElementStatus: applyStatus,
       targetEnemy: target,
+      ownerGuardian: this,
     );
     game.world.add(projectile);
   }

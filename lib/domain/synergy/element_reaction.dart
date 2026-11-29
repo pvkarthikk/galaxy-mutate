@@ -227,8 +227,20 @@ abstract final class ElementReactionCatalog {
 
 /// Evaluates Layer-1 cross-element reactions with per-enemy cooldown guards.
 class ElementReactionEngine {
+  /// Maximum number of Layer-1 reactions allowed to fire from a single hit.
+  static const int maxReactionsPerHit = 2;
+
   final Map<String, Map<ElementReactionId, double>> _cooldownsByEnemy =
       <String, Map<ElementReactionId, double>>{};
+  final Map<ElementReactionId, int> _triggerCounts = <ElementReactionId, int>{};
+  int _totalTriggers = 0;
+
+  /// Total Layer-1 cross-element reactions triggered in this run.
+  int get totalTriggers => _totalTriggers;
+
+  /// Trigger counts keyed by [ElementReactionId].
+  Map<ElementReactionId, int> get triggerCounts =>
+      Map<ElementReactionId, int>.unmodifiable(_triggerCounts);
 
   /// Checks [existingStatuses] against [incomingElement] and returns triggered
   /// reactions that are off cooldown for [enemyId].
@@ -248,6 +260,7 @@ class ElementReactionEngine {
       return const <ElementReactionTrigger>[];
     }
 
+    final safeElapsed = elapsedTimeSeconds.isFinite ? elapsedTimeSeconds : 0.0;
     final safeMult =
         reactionDamageMultiplier.isFinite && reactionDamageMultiplier > 0
         ? reactionDamageMultiplier
@@ -259,7 +272,15 @@ class ElementReactionEngine {
     final seenSpecs = <ElementReactionId>{};
     final triggered = <ElementReactionTrigger>[];
 
-    for (final tag in existingStatuses.activeTags) {
+    // Sort active tags deterministically so reaction ordering & cap selection
+    // are independent of Set iteration or status application order.
+    final sortedTags = existingStatuses.activeTags.toList(growable: false)
+      ..sort((a, b) => a.index.compareTo(b.index));
+
+    for (final tag in sortedTags) {
+      if (triggered.length >= maxReactionsPerHit) {
+        break;
+      }
       final spec = ElementReactionCatalog.specForElements(
         incomingElement,
         tag.element,
@@ -269,13 +290,16 @@ class ElementReactionEngine {
       }
 
       final readyAt = enemyCooldowns[spec.id] ?? 0.0;
-      if (elapsedTimeSeconds + 1e-9 < readyAt) {
+      if (safeElapsed + 1e-9 < readyAt) {
         continue;
       }
 
-      enemyCooldowns[spec.id] = elapsedTimeSeconds + spec.cooldownSeconds;
+      enemyCooldowns[spec.id] = safeElapsed + spec.cooldownSeconds;
       final rawBonus = baseHitDamage * spec.bonusDamageMultiplier * safeMult;
       final bonusDamage = rawBonus.isFinite ? math.max(4.0, rawBonus) : 0.0;
+
+      _totalTriggers++;
+      _triggerCounts[spec.id] = (_triggerCounts[spec.id] ?? 0) + 1;
 
       triggered.add(
         ElementReactionTrigger(
@@ -294,6 +318,10 @@ class ElementReactionEngine {
   /// Removes cooldown history for a defeated/despawned enemy.
   void clearEnemy(String enemyId) => _cooldownsByEnemy.remove(enemyId);
 
-  /// Clears all reaction cooldown tracking state.
-  void reset() => _cooldownsByEnemy.clear();
+  /// Clears all reaction cooldown tracking and activation metrics.
+  void reset() {
+    _cooldownsByEnemy.clear();
+    _triggerCounts.clear();
+    _totalTriggers = 0;
+  }
 }

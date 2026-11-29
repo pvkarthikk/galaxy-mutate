@@ -31,6 +31,7 @@ import '../domain/synergy/fusion_models.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
 import 'aegis_hive_world.dart';
+import 'debug/performance_monitor.dart';
 import 'entities/enemy_component.dart';
 import 'entities/guardian_projectile_component.dart';
 import 'vfx/beam_vfx_component.dart';
@@ -54,6 +55,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     Iterable<WeaponPairKey> initialDiscoveredFusions = const <WeaponPairKey>[],
     this.isGodModeSession = false,
     bool showFloatingCallouts = true,
+    bool reducedVfx = false,
+    this.maxActiveEnemies = 120,
+    this.maxActiveProjectiles = 180,
+    bool? enablePerformanceMonitor,
+    this.dailyChallengeDateKey,
     this.onRunFinished,
     this.onComboDiscovered,
   }) : _randomSeed = randomSeed,
@@ -62,6 +68,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
        ),
        _vfxRandom = math.Random((randomSeed ?? 0) + 97),
        floatingCalloutsEnabled = ValueNotifier<bool>(showFloatingCallouts),
+       reducedVfxEnabled = ValueNotifier<bool>(reducedVfx),
        hiveEngine = HiveEvolutionEngine(config: hiveConfig),
        draftEngine = CardDraftEngine(
          random: randomSeed == null ? null : math.Random(randomSeed + 31),
@@ -90,23 +97,22 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
          ),
        ) {
     hiveScanNotifier = ValueNotifier<HiveScanState>(hiveEngine.scanState);
-    damageResolver = DamageResolver(
-      random: randomSeed == null ? null : math.Random(randomSeed),
-      reactionEngine: reactionEngine,
-      hiveEngine: hiveEngine,
-      reactionDamageMultiplier: runModifiers.reactionDamageMultiplier,
-      counterWeaknessBonusMultiplier:
-          runModifiers.counterWeaknessBonusMultiplier,
-    );
+    damageResolver = _createDamageResolver();
     discoveryTracker = ComboDiscoveryTracker(
       initialDiscovered: initialDiscoveredFusions,
       onDiscovery: (event) {
-        latestSynergyCallout.value = 'DISCOVERED: ${event.pairName}';
+        if (!_isDisposed) {
+          latestSynergyCallout.value = 'DISCOVERED: ${event.pairName}';
+        }
         onComboDiscovered?.call(event);
       },
     );
     payloadDispatcher = PayloadDispatcher(discoveryTracker: discoveryTracker);
+    performanceMonitor = PerformanceMonitor(enabled: enablePerformanceMonitor);
   }
+
+  /// Hard re-entrancy bound on nested [processEnemyHit] invocations.
+  static const int maxHitChainDepth = 2;
 
   /// Base deep-space background color used behind the viewport and scaffold.
   static const Color spaceBackgroundColor = Color(0xFF050814);
@@ -136,11 +142,24 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether this combat run is executing inside ephemeral God Mode.
   final bool isGodModeSession;
 
+  /// Hard upper bound on simultaneous active enemies spawned by [StageDirector].
+  final int maxActiveEnemies;
+
+  /// Soft cap on simultaneous active pooled projectiles to bound peak workload.
+  final int maxActiveProjectiles;
+
+  /// Whether another pooled projectile can be spawned below [maxActiveProjectiles].
+  bool get canSpawnPooledProjectile =>
+      projectilePool.activeCount < maxActiveProjectiles;
+
   /// Invoked once when the run ends in victory or defeat.
   final void Function(RunOutcomeSummary outcome)? onRunFinished;
 
   /// Invoked whenever a new Layer-2 fusion pair is discovered.
   final void Function(ComboDiscoveryEvent event)? onComboDiscovered;
+
+  /// Optional Daily Seeded Challenge `YYYY-MM-DD` key for run tracking.
+  final String? dailyChallengeDateKey;
 
   final Set<WeaponPairKey> _initialDiscoveredFusions;
   bool _runOutcomeEmitted = false;
@@ -161,7 +180,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   final HiveEvolutionEngine hiveEngine;
 
   /// Anti-RNG 3-card roguelike level-up draft engine.
-  final CardDraftEngine draftEngine;
+  late CardDraftEngine draftEngine;
 
   /// Reactive Hive scan and mutation state for HUD chips and progress bar.
   late final ValueNotifier<HiveScanState> hiveScanNotifier;
@@ -171,7 +190,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       ValueNotifier<List<DraftCard>?>(null);
 
   /// Centralized combat damage, status-tag, and reaction pipeline.
-  late final DamageResolver damageResolver;
+  late DamageResolver damageResolver;
 
   /// Tracks unique fusion pairs discovered during play.
   late final ComboDiscoveryTracker discoveryTracker;
@@ -191,6 +210,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether floating combat damage/reaction callouts render inside arena.
   final ValueNotifier<bool> floatingCalloutsEnabled;
 
+  /// Whether reduced-motion / reduced-particle accessibility mode is active.
+  final ValueNotifier<bool> reducedVfxEnabled;
+
   /// Latest finished run outcome emitted on Victory or Defeat.
   final ValueNotifier<RunOutcomeSummary?> latestRunOutcome =
       ValueNotifier<RunOutcomeSummary?>(null);
@@ -209,22 +231,44 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether God-Shield invulnerability is active inside Combo Lab.
   final ValueNotifier<bool> godShieldNotifier = ValueNotifier<bool>(false);
 
+  /// Development-only combat and frame telemetry monitor (disabled in release).
+  late final PerformanceMonitor performanceMonitor;
+
+  /// Whether the development-only live performance overlay is visible.
+  final ValueNotifier<bool> showDevPerfOverlay = ValueNotifier<bool>(false);
+
   StageDirector _stageDirector;
   final List<EnemyComponent> _activeEnemies = <EnemyComponent>[];
   final Map<int, TurretComponent> _equippedTurrets = <int, TurretComponent>{};
-  final math.Random _vfxRandom;
+  EnemyComponent? _cachedTarget;
+  bool _targetCacheValid = false;
+  math.Random _vfxRandom;
   int _enemySequence = 0;
+  int _activeHitDepth = 0;
   double _combatElapsedSeconds = 0.0;
   double _calloutClearTimer = 0.0;
   double _shakeTimeRemaining = 0.0;
   double _shakeIntensity = 0.0;
+  bool _isLoadedOnce = false;
+  bool _isDisposed = false;
+
+  DamageResolver _createDamageResolver() {
+    return DamageResolver(
+      random: _randomSeed == null ? null : math.Random(_randomSeed),
+      reactionEngine: reactionEngine,
+      hiveEngine: hiveEngine,
+      reactionDamageMultiplier: runModifiers.reactionDamageMultiplier,
+      counterWeaknessBonusMultiplier:
+          runModifiers.counterWeaknessBonusMultiplier,
+    );
+  }
 
   /// Triggers a subtle damped camera shake in viewport coordinates.
   void triggerCameraShake({
     double intensity = 4.0,
     double durationSeconds = 0.16,
   }) {
-    if (intensity <= 0 || durationSeconds <= 0) {
+    if (reducedVfxEnabled.value || intensity <= 0 || durationSeconds <= 0) {
       return;
     }
     _shakeIntensity = math.max(_shakeIntensity, intensity);
@@ -239,6 +283,21 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Updates whether floating damage and reaction callouts are enabled.
   void setFloatingCalloutsEnabled(bool enabled) {
     floatingCalloutsEnabled.value = enabled;
+  }
+
+  /// Toggles reduced-motion / reduced-particle accessibility mode.
+  void toggleReducedVfx() {
+    setReducedVfx(!reducedVfxEnabled.value);
+  }
+
+  /// Updates whether reduced-motion / reduced-particle mode is active.
+  void setReducedVfx(bool enabled) {
+    reducedVfxEnabled.value = enabled;
+    if (enabled) {
+      _shakeTimeRemaining = 0.0;
+      _shakeIntensity = 0.0;
+      camera.viewfinder.position = Vector2.zero();
+    }
   }
 
   /// Current immutable [RunState] snapshot.
@@ -315,6 +374,10 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   Future<void> onLoad() async {
     camera.viewfinder.anchor = Anchor.topLeft;
     await super.onLoad();
+    if (_isLoadedOnce || _isDisposed) {
+      return;
+    }
+    _isLoadedOnce = true;
     for (final entry in initialLoadout.entries) {
       equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
     }
@@ -485,62 +548,96 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Processes a structured [DamageRequest] against [enemy] via [DamageResolver],
   /// triggering Layer-1 reactions and Layer-2 donated mini-payloads.
   HitEvent processEnemyHit(EnemyComponent enemy, DamageRequest request) {
-    final hit = damageResolver.resolve(
-      request: request,
-      targetCurrentHp: enemy.currentHp,
-      targetStatuses: enemy.statuses,
-      elapsedTimeSeconds: _combatElapsedSeconds,
-    );
+    if (_isDisposed ||
+        enemy.isDead ||
+        enemy.isRemoving ||
+        !enemy.isMounted ||
+        _activeHitDepth > maxHitChainDepth) {
+      return HitEvent(
+        targetEnemyId: enemy.enemyId,
+        element: request.element,
+        sourceWeaponId: request.sourceWeaponId,
+        rawDamage: 0.0,
+        finalDamage: 0.0,
+        isCrit: false,
+        isKill: false,
+        appliedTag: null,
+        isReactionDamage: request.isReactionDamage,
+        recursionDepth: request.recursionDepth,
+        targetX: enemy.position.x,
+        targetY: enemy.position.y,
+      );
+    }
 
-    if (hit.finalDamage > 0) {
-      telemetryTracker.recordDamage(hit.element, hit.finalDamage);
-      if (!request.isReactionDamage) {
-        final impactColor = colorForElement(hit.element);
-        particlePool.spawnBurst(
-          world,
-          origin: Vector2(hit.targetX, hit.targetY),
-          color: impactColor,
-          count: hit.isCrit ? 4 : 2,
-          speed: hit.isCrit ? 120.0 : 80.0,
-          radius: hit.isCrit ? 2.6 : 1.9,
-        );
-        if (enemy.stats.isBoss && hit.isCrit) {
-          triggerCameraShake(intensity: 2.8, durationSeconds: 0.10);
-        }
-        if (floatingCalloutsEnabled.value &&
-            hit.finalDamage >= 1.0 &&
-            (hit.isCrit || hit.isKill || enemy.stats.isBoss)) {
-          floatingCalloutPool.spawnCallout(
+    _activeHitDepth++;
+    try {
+      final hit = damageResolver.resolve(
+        request: request,
+        targetCurrentHp: enemy.currentHp,
+        targetStatuses: enemy.statuses,
+        elapsedTimeSeconds: _combatElapsedSeconds,
+      );
+      performanceMonitor.recordHit();
+
+      if (hit.finalDamage > 0) {
+        telemetryTracker.recordDamage(hit.element, hit.finalDamage);
+        if (!request.isReactionDamage) {
+          final impactColor = colorForElement(hit.element);
+          particlePool.spawnBurst(
             world,
-            text: '${hit.finalDamage.round()}${hit.isCrit ? '!' : ''}',
-            origin: Vector2(
-              hit.targetX + (_vfxRandom.nextDouble() - 0.5) * 14.0,
-              hit.targetY - 12.0,
-            ),
-            color: hit.isCrit ? const Color(0xFFFFD166) : impactColor,
-            fontSize: hit.isCrit ? 12.5 : 10.5,
+            origin: Vector2(hit.targetX, hit.targetY),
+            color: impactColor,
+            count: reducedVfxEnabled.value ? 1 : (hit.isCrit ? 4 : 2),
+            speed: hit.isCrit ? 120.0 : 80.0,
+            radius: hit.isCrit ? 2.6 : 1.9,
           );
+          if (enemy.stats.isBoss && hit.isCrit) {
+            triggerCameraShake(intensity: 2.8, durationSeconds: 0.10);
+          }
+          if (floatingCalloutsEnabled.value &&
+              hit.finalDamage >= 1.0 &&
+              (hit.isCrit || hit.isKill || enemy.stats.isBoss)) {
+            floatingCalloutPool.spawnCallout(
+              world,
+              text: '${hit.finalDamage.round()}${hit.isCrit ? '!' : ''}',
+              origin: Vector2(
+                hit.targetX + (_vfxRandom.nextDouble() - 0.5) * 14.0,
+                hit.targetY - 12.0,
+              ),
+              color: hit.isCrit ? const Color(0xFFFFD166) : impactColor,
+              fontSize: hit.isCrit ? 12.5 : 10.5,
+            );
+          }
         }
       }
-    }
 
-    if (!enemy.isDead) {
-      enemy.applyRawDamage(hit.finalDamage);
-    }
+      if (!enemy.isDead) {
+        enemy.applyRawDamage(hit.finalDamage);
+      }
 
-    for (final reaction in hit.triggeredReactions) {
-      _realizeReaction(reaction, primaryEnemy: enemy, hit: hit);
-    }
+      if (hit.finalDamage > 0 || hit.appliedTag != null) {
+        for (final reaction in hit.triggeredReactions) {
+          _realizeReaction(reaction, primaryEnemy: enemy, hit: hit);
+        }
 
-    final payloadCommands = payloadDispatcher.onHitEvent(
-      hit,
-      elapsedTimeSeconds: _combatElapsedSeconds,
-    );
-    for (final command in payloadCommands) {
-      _realizePayloadCommand(command, primaryEnemy: enemy);
-    }
+        final payloadCommands = payloadDispatcher.onHitEvent(
+          hit,
+          elapsedTimeSeconds: _combatElapsedSeconds,
+        );
+        final synergyCount =
+            hit.triggeredReactions.length + payloadCommands.length;
+        if (synergyCount > 0) {
+          performanceMonitor.recordSynergyActivation(synergyCount);
+        }
+        for (final command in payloadCommands) {
+          _realizePayloadCommand(command, primaryEnemy: enemy);
+        }
+      }
 
-    return hit;
+      return hit;
+    } finally {
+      _activeHitDepth--;
+    }
   }
 
   void _realizeReaction(
@@ -577,7 +674,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       world,
       origin: origin,
       color: accent,
-      count: 7,
+      count: reducedVfxEnabled.value ? 1 : 7,
       speed: 140.0,
     );
 
@@ -662,6 +759,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         );
 
       case MiniPayloadType.emberSaw:
+        if (!canSpawnPooledProjectile) {
+          break;
+        }
         final dir = Vector2(0.75, -0.66)..normalize();
         final saw = projectilePool.acquire()
           ..configure(
@@ -687,6 +787,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         world.add(saw);
 
       case MiniPayloadType.microMissile:
+        if (!canSpawnPooledProjectile) {
+          break;
+        }
         final target = _nearestOtherEnemy(
           from: origin,
           excludeId: primaryEnemy.enemyId,
@@ -833,6 +936,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         );
 
       case MiniPayloadType.seekerWasp:
+        if (!canSpawnPooledProjectile) {
+          break;
+        }
         final target =
             _nearestOtherEnemy(
               from: origin,
@@ -941,6 +1047,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   }
 
   void _setSynergyCallout(String message) {
+    if (_isDisposed) {
+      return;
+    }
     latestSynergyCallout.value = message;
     _calloutClearTimer = 2.0;
   }
@@ -974,8 +1083,14 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
           behavioralMutation ?? hiveEngine.activeBehavioralMutation,
     );
     _activeEnemies.add(enemy);
+    _invalidateTargetCache();
     world.add(enemy);
     return enemy;
+  }
+
+  void _invalidateTargetCache() {
+    _targetCacheValid = false;
+    _cachedTarget = null;
   }
 
   /// Jams the highest-level equipped turret for [seconds] (EMP Disruptor).
@@ -999,7 +1114,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Inflicts [amount] direct ranged damage onto the Fortress Dome.
   void applyDirectDomeDamage(double amount) {
-    if (amount <= 0) {
+    if (_isDisposed || !amount.isFinite || amount <= 0) {
       return;
     }
     telemetryTracker.recordDomeDamage(amount);
@@ -1032,7 +1147,14 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Resolves the best active [EnemyComponent] using Force Focus and priority.
   EnemyComponent? selectCurrentTarget() {
     if (_activeEnemies.isEmpty) {
+      _invalidateTargetCache();
       return null;
+    }
+    if (_targetCacheValid &&
+        _cachedTarget != null &&
+        _cachedTarget!.isMounted &&
+        !_cachedTarget!.isDead) {
+      return _cachedTarget;
     }
     final candidates = <TargetCandidate>[];
     for (final enemy in _activeEnemies) {
@@ -1046,18 +1168,23 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       forcedTargetId: runState.forcedTargetEnemyId,
     );
     if (selected == null) {
+      _invalidateTargetCache();
       return null;
     }
     for (final enemy in _activeEnemies) {
       if (enemy.enemyId == selected.id) {
+        _cachedTarget = enemy;
+        _targetCacheValid = true;
         return enemy;
       }
     }
+    _invalidateTargetCache();
     return null;
   }
 
   /// Updates the active [TargetPriority].
   void setTargetPriority(TargetPriority priority) {
+    _invalidateTargetCache();
     runStateNotifier.value = runState.setTargetPriority(priority);
   }
 
@@ -1068,6 +1195,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Locks Force Focus onto [enemyId], or unlocks if it was already locked.
   void toggleForceFocus(String enemyId) {
+    _invalidateTargetCache();
     final nextId = runState.forcedTargetEnemyId == enemyId ? null : enemyId;
     runStateNotifier.value = runState.setForcedTarget(nextId);
   }
@@ -1075,12 +1203,23 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Clears any active Force Focus target lock.
   void clearForceFocus() {
     if (runState.forcedTargetEnemyId != null) {
+      _invalidateTargetCache();
       runStateNotifier.value = runState.setForcedTarget(null);
+    }
+  }
+
+  /// Toggles the development-only live performance overlay when debugging.
+  void toggleDevPerfOverlay() {
+    if (!_isDisposed && kDebugMode) {
+      showDevPerfOverlay.value = !showDevPerfOverlay.value;
     }
   }
 
   /// Sets explicit pause state.
   void setPaused(bool paused) {
+    if (_isDisposed) {
+      return;
+    }
     runStateNotifier.value = runState.setPaused(paused);
   }
 
@@ -1225,9 +1364,19 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     );
   }
 
+  /// Ensures a removed enemy leaves zero stale tracking or cooldown entries.
+  void unregisterEnemy(EnemyComponent enemy) {
+    _activeEnemies.remove(enemy);
+    _invalidateTargetCache();
+    reactionEngine.clearEnemy(enemy.enemyId);
+  }
+
   /// Handles an enemy killed by Guardian/turret damage.
   void onEnemyDefeated(EnemyComponent enemy) {
-    _activeEnemies.remove(enemy);
+    if (_isDisposed || !_activeEnemies.remove(enemy)) {
+      return;
+    }
+    _invalidateTargetCache();
     reactionEngine.clearEnemy(enemy.enemyId);
     telemetryTracker.recordKill(
       y: enemy.position.y,
@@ -1269,7 +1418,10 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Handles an enemy colliding with the Fortress Dome arc.
   void onEnemyReachedDome(EnemyComponent enemy) {
-    _activeEnemies.remove(enemy);
+    if (_isDisposed || !_activeEnemies.remove(enemy)) {
+      return;
+    }
+    _invalidateTargetCache();
     reactionEngine.clearEnemy(enemy.enemyId);
     final domeDmg = enemy.scaledDomeDamage;
     telemetryTracker.recordDomeDamage(domeDmg);
@@ -1290,7 +1442,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   }
 
   void _emitRunOutcomeIfEnded() {
-    if (_runOutcomeEmitted || runState.status == RunStatus.active) {
+    if (_isDisposed ||
+        _runOutcomeEmitted ||
+        runState.status == RunStatus.active) {
       return;
     }
     _runOutcomeEmitted = true;
@@ -1306,6 +1460,16 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       telemetrySnapshot: telemetryTracker.snapshot(),
       triggeredDamageMutations: hiveEngine.activeDamageMutations,
       triggeredBehavioralMutation: hiveEngine.activeBehavioralMutation,
+      runDurationSeconds: _combatElapsedSeconds,
+      reactionTriggers: reactionEngine.totalTriggers,
+      fusionActivations: payloadDispatcher.totalActivations,
+      damageMitigatedByMutations:
+          hiveEngine.effectivenessMetrics.damageMitigated,
+      weaknessBonusDamage: hiveEngine.effectivenessMetrics.weaknessBonusDamage,
+      equippedWeapons: _equippedTurrets.values
+          .map((turret) => turret.definition.id)
+          .toSet(),
+      dailyChallengeDateKey: dailyChallengeDateKey,
     );
     latestRunOutcome.value = outcome;
     onRunFinished?.call(outcome);
@@ -1313,10 +1477,14 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Resets the current run back to Wave 1 with full dome HP and Shield.
   void restartRun() {
+    if (_isDisposed) {
+      return;
+    }
     for (final enemy in List<EnemyComponent>.of(_activeEnemies)) {
       enemy.removeFromParent();
     }
     _activeEnemies.clear();
+    _invalidateTargetCache();
 
     for (final child in world.children.toList()) {
       if (child is GuardianProjectileComponent ||
@@ -1330,11 +1498,18 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       }
     }
 
+    if (world.isLoaded) {
+      world.guardian.reset();
+      world.dome.reset();
+    }
+
     _enemySequence = 0;
+    _activeHitDepth = 0;
     _combatElapsedSeconds = 0.0;
     _calloutClearTimer = 0.0;
     _shakeTimeRemaining = 0.0;
     _shakeIntensity = 0.0;
+    _vfxRandom = math.Random((_randomSeed ?? 0) + 97);
     camera.viewfinder.position = Vector2.zero();
     _runOutcomeEmitted = false;
     latestRunOutcome.value = null;
@@ -1345,6 +1520,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     hiveEngine.reset();
     hiveScanNotifier.value = hiveEngine.scanState;
     payloadDispatcher.clearFusions();
+    performanceMonitor.reset();
+    damageResolver = _createDamageResolver();
+    draftEngine = CardDraftEngine(
+      random: _randomSeed == null ? null : math.Random(_randomSeed + 31),
+    );
     latestSynergyCallout.value = null;
 
     for (final slot in _equippedTurrets.keys.toList()) {
@@ -1377,11 +1557,16 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   @override
   void update(double dt) {
+    if (_isDisposed || !dt.isFinite || dt < 0) {
+      return;
+    }
     if (isSimulationPaused) {
       camera.viewfinder.position = Vector2.zero();
       super.update(0.0);
       return;
     }
+
+    _invalidateTargetCache();
 
     if (_shakeTimeRemaining > 0) {
       _shakeTimeRemaining = math.max(0.0, _shakeTimeRemaining - dt);
@@ -1397,6 +1582,13 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
     final scaledDt = dt * runState.gameSpeedMultiplier;
     super.update(scaledDt);
+
+    // Re-check paused/terminal state after component ticks so a Wave-15 defeat
+    // or newly opened level-up draft is never overridden later in the same tick.
+    if (_isDisposed || isSimulationPaused) {
+      camera.viewfinder.position = Vector2.zero();
+      return;
+    }
 
     if (_calloutClearTimer > 0) {
       _calloutClearTimer -= scaledDt;
@@ -1418,6 +1610,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         activeEnemyCount: _activeEnemies.length,
       );
       for (final instruction in spawns) {
+        if (_activeEnemies.length >= maxActiveEnemies) {
+          break;
+        }
         final spawnX =
             ArenaConstants.spawnMinX +
             instruction.normalizedX *
@@ -1443,14 +1638,39 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
     runStateNotifier.value = nextState;
     _emitRunOutcomeIfEnded();
+
+    if (performanceMonitor.isEnabled) {
+      performanceMonitor.sampleFrame(
+        dt: dt,
+        activeEnemies: _activeEnemies.length,
+        activeProjectiles: projectilePool.activeCount,
+        activeParticles: particlePool.activeCount,
+        activeCallouts: floatingCalloutPool.activeCount,
+        projectilePoolHitRate: projectilePool.hitRate,
+        particlePoolHitRate: particlePool.hitRate,
+        recentChains: payloadDispatcher.recentChainLog,
+        mutationSummary: hiveEngine.debugSummary(),
+      );
+    }
   }
 
   @override
   void onRemove() {
+    if (_isDisposed) {
+      return;
+    }
+    _isDisposed = true;
+    super.onRemove();
+    _activeEnemies.clear();
+    _invalidateTargetCache();
+    _equippedTurrets.clear();
     projectilePool.clear();
     particlePool.clear();
     floatingCalloutPool.clear();
+    performanceMonitor.dispose();
+    showDevPerfOverlay.dispose();
     floatingCalloutsEnabled.dispose();
+    reducedVfxEnabled.dispose();
     latestRunOutcome.dispose();
     activeDraftOffer.dispose();
     hiveScanNotifier.dispose();
@@ -1458,6 +1678,5 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     loadoutRevision.dispose();
     godShieldNotifier.dispose();
     runStateNotifier.dispose();
-    super.onRemove();
   }
 }

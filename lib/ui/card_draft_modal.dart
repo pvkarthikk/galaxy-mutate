@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/draft/draft_card.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../engine/aegis_hive_game.dart';
+import 'widgets/element_badge.dart';
 import 'widgets/weapon_glyph.dart';
 
 /// Modal level-up overlay presenting 3 draft cards and free Reroll action.
@@ -165,10 +166,7 @@ class _DraftCardTile extends StatelessWidget {
                       label: 'FUSION CARD',
                       color: Color(0xFFFFD166),
                     ),
-                  _TagChip(
-                    label: card.element.displayName.toUpperCase(),
-                    color: elementColor,
-                  ),
+                  ElementBadge(element: card.element, uppercase: true),
                 ],
               ),
               const SizedBox(height: 6.0),

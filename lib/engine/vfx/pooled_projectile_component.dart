@@ -6,11 +6,13 @@ import 'package:flutter/painting.dart';
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/element_type.dart';
 import '../../domain/combat/hit_event.dart';
+import '../../domain/combat/run_state.dart';
 import '../../domain/combat/status_effect.dart';
 import '../../domain/weapons/weapon_id.dart';
 import '../aegis_hive_game.dart';
 import '../entities/enemy_component.dart';
 import '../pooling/object_pool.dart';
+import '../weapons/turret_component.dart';
 import 'beam_vfx_component.dart';
 import 'hazard_zone_component.dart';
 
@@ -33,6 +35,7 @@ class WeaponProjectileComponent extends PositionComponent
   StatusTag _statusTag = StatusTag.fractured;
 
   final Vector2 _velocity = Vector2.zero();
+  final Vector2 _prevPosition = Vector2.zero();
   double _speed = 420.0;
   double _damage = 12.0;
   double _critChance = 0.1;
@@ -50,6 +53,8 @@ class WeaponProjectileComponent extends PositionComponent
   double _age = 0.0;
   double _trailTimer = 0.0;
   EnemyComponent? _targetEnemy;
+  TurretComponent? _ownerTurret;
+  int? _ownerGeneration;
 
   final Map<String, double> _hitCooldownByEnemy = <String, double>{};
 
@@ -82,6 +87,8 @@ class WeaponProjectileComponent extends PositionComponent
     int recursionDepth = 0,
     double lifetimeSeconds = 4.0,
     EnemyComponent? targetEnemy,
+    TurretComponent? ownerTurret,
+    int? ownerGeneration,
   }) {
     _pool = pool;
     _released = false;
@@ -90,6 +97,7 @@ class WeaponProjectileComponent extends PositionComponent
     _sourceWeaponId = sourceWeaponId;
     _statusTag = statusTag;
     position.setFrom(startPosition);
+    _prevPosition.setFrom(startPosition);
     _velocity.setFrom(velocity);
     _speed = speed;
     _damage = damage;
@@ -108,6 +116,8 @@ class WeaponProjectileComponent extends PositionComponent
     _age = 0.0;
     _trailTimer = 0.0;
     _targetEnemy = targetEnemy;
+    _ownerTurret = ownerTurret;
+    _ownerGeneration = ownerGeneration;
     _hitCooldownByEnemy.clear();
 
     final dim = math.max(hitRadius * 2.4, 12.0);
@@ -118,7 +128,22 @@ class WeaponProjectileComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
-    if (game.isSimulationPaused) {
+    if (dt <= 0 || game.isSimulationPaused) {
+      return;
+    }
+
+    if (game.runState.status != RunStatus.active) {
+      removeFromParent();
+      return;
+    }
+
+    final owner = _ownerTurret;
+    if (owner != null &&
+        (!owner.isMounted ||
+            owner.isRemoving ||
+            (_ownerGeneration != null &&
+                owner.weaponGeneration != _ownerGeneration))) {
+      removeFromParent();
       return;
     }
 
@@ -145,6 +170,7 @@ class WeaponProjectileComponent extends PositionComponent
       _steerTowardTarget();
     }
 
+    _prevPosition.setFrom(position);
     position.addScaled(_velocity, dt);
 
     if (_kind == ProjectileKind.sawblade) {
@@ -181,7 +207,12 @@ class WeaponProjectileComponent extends PositionComponent
         continue;
       }
       final combined = _hitRadius + enemy.stats.radius;
-      if (enemy.position.distanceToSquared(position) <= combined * combined) {
+      if (_distancePointToSegmentSquared(
+            enemy.position,
+            _prevPosition,
+            position,
+          ) <=
+          combined * combined) {
         _onHitEnemy(enemy);
         if (!isMounted || isRemoving) {
           return;
@@ -195,6 +226,27 @@ class WeaponProjectileComponent extends PositionComponent
         position.y > ArenaConstants.worldHeight + 30) {
       removeFromParent();
     }
+  }
+
+  static double _distancePointToSegmentSquared(
+    Vector2 p,
+    Vector2 a,
+    Vector2 b,
+  ) {
+    final abx = b.x - a.x;
+    final aby = b.y - a.y;
+    final lenSq = abx * abx + aby * aby;
+    if (lenSq <= 1e-6) {
+      final dx = p.x - a.x;
+      final dy = p.y - a.y;
+      return dx * dx + dy * dy;
+    }
+    final t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq).clamp(0.0, 1.0);
+    final projX = a.x + abx * t;
+    final projY = a.y + aby * t;
+    final dx = p.x - projX;
+    final dy = p.y - projY;
+    return dx * dx + dy * dy;
   }
 
   void _steerTowardTarget() {
@@ -412,6 +464,8 @@ class WeaponProjectileComponent extends PositionComponent
           canSplit: false,
           recursionDepth: _recursionDepth,
           lifetimeSeconds: 3.0,
+          ownerTurret: _ownerTurret,
+          ownerGeneration: _ownerGeneration,
         );
       game.world.add(miniWasp);
     }
@@ -590,10 +644,21 @@ class WeaponProjectileComponent extends PositionComponent
 
   @override
   void onRemove() {
-    if (!_released && _pool != null) {
+    final pool = _pool;
+    if (!_released && pool != null) {
       _released = true;
-      _pool!.release(this);
+      pool.release(this);
     }
+    _pool = null;
+    _targetEnemy = null;
+    _ownerTurret = null;
+    _ownerGeneration = null;
+    _sourceWeaponId = null;
+    _hitCooldownByEnemy.clear();
+    _velocity.setZero();
+    _prevPosition.setZero();
+    _age = 0.0;
+    _trailTimer = 0.0;
     super.onRemove();
   }
 }
@@ -611,6 +676,24 @@ class ProjectilePool {
 
   /// Current number of idle pooled projectiles.
   int get pooledCount => _pool.pooledCount;
+
+  /// Current number of active checked-out projectiles.
+  int get activeCount => _pool.activeCount;
+
+  /// Total projectile instances allocated by this pool.
+  int get totalCreated => _pool.totalCreated;
+
+  /// Total calls to [acquire].
+  int get totalAcquires => _pool.totalAcquires;
+
+  /// Number of [acquire] calls satisfied without allocation.
+  int get poolHits => _pool.poolHits;
+
+  /// Peak concurrent active projectiles observed.
+  int get peakActiveCount => _pool.peakActiveCount;
+
+  /// Pool reuse hit rate in `[0.0, 1.0]`.
+  double get hitRate => _pool.hitRate;
 
   /// Acquires an idle [WeaponProjectileComponent] or creates one.
   WeaponProjectileComponent acquire() => _pool.acquire();

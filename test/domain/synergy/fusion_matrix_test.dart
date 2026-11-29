@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galaxy_mutate/domain/combat/element_type.dart';
 import 'package:galaxy_mutate/domain/combat/hit_event.dart';
+import 'package:galaxy_mutate/domain/combat/status_effect.dart';
 import 'package:galaxy_mutate/domain/synergy/fusion_matrix.dart';
 import 'package:galaxy_mutate/domain/synergy/fusion_models.dart';
 import 'package:galaxy_mutate/domain/weapons/weapon_catalog.dart';
@@ -151,5 +153,79 @@ void main() {
         expect(discoveries, hasLength(45));
       },
     );
+
+    test('keeps A->B and B->A directional combos, cooldowns, and metrics independent', () {
+      final tracker = ComboDiscoveryTracker();
+      final dispatcher = PayloadDispatcher(discoveryTracker: tracker);
+      dispatcher.activateFusion(WeaponId.aeroShotgun, WeaponId.flamewheel);
+
+      const triggerA = HitEvent(
+        targetEnemyId: 'e1',
+        element: ElementType.kinetic,
+        sourceWeaponId: WeaponId.aeroShotgun,
+        rawDamage: 40.0,
+        finalDamage: 40.0,
+        isCrit: false,
+        isKill: false,
+        appliedTag: StatusTag.fractured,
+        isReactionDamage: false,
+        recursionDepth: 0,
+        targetX: 200.0,
+        targetY: 320.0,
+      );
+      const triggerB = HitEvent(
+        targetEnemyId: 'e1',
+        element: ElementType.thermal,
+        sourceWeaponId: WeaponId.flamewheel,
+        rawDamage: 40.0,
+        finalDamage: 40.0,
+        isCrit: false,
+        isKill: false,
+        appliedTag: StatusTag.burning,
+        isReactionDamage: false,
+        recursionDepth: 0,
+        targetX: 200.0,
+        targetY: 320.0,
+      );
+
+      final aToB = dispatcher.onHitEvent(triggerA, elapsedTimeSeconds: 1.0);
+      final bToA = dispatcher.onHitEvent(triggerB, elapsedTimeSeconds: 1.0);
+
+      expect(aToB, hasLength(1));
+      expect(bToA, hasLength(1));
+      expect(aToB.single.payloadType, equals(MiniPayloadType.emberSaw));
+      expect(bToA.single.payloadType, equals(MiniPayloadType.shrapnelBurst));
+      expect(aToB.single.element, equals(ElementType.thermal));
+      expect(bToA.single.element, equals(ElementType.kinetic));
+
+      // Same timestamp second fire of A->B is throttled, B->A was also on cooldown.
+      expect(dispatcher.onHitEvent(triggerA, elapsedTimeSeconds: 1.1), isEmpty);
+      expect(dispatcher.onHitEvent(triggerB, elapsedTimeSeconds: 1.1), isEmpty);
+
+      expect(dispatcher.totalActivations, equals(2));
+      expect(
+        dispatcher.activationCountsByLink['aeroShotgun->flamewheel'],
+        equals(1),
+      );
+      expect(
+        dispatcher.activationCountsByLink['flamewheel->aeroShotgun'],
+        equals(1),
+      );
+      expect(dispatcher.recentChainLog, hasLength(2));
+
+      // Exceeding maxChainLogEntries keeps only the latest entries.
+      for (var i = 0; i < 15; i++) {
+        dispatcher.onHitEvent(triggerA, elapsedTimeSeconds: 5.0 + i * 2.0);
+      }
+      expect(
+        dispatcher.recentChainLog,
+        hasLength(PayloadDispatcher.maxChainLogEntries),
+      );
+
+      dispatcher.clearFusions();
+      expect(dispatcher.totalActivations, equals(0));
+      expect(dispatcher.activationCountsByLink, isEmpty);
+      expect(dispatcher.recentChainLog, isEmpty);
+    });
   });
 }

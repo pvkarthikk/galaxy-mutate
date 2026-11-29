@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
@@ -9,6 +11,7 @@ import '../domain/progression/run_outcome.dart';
 import '../domain/progression/stage_catalog.dart';
 import '../domain/synergy/fusion_matrix.dart';
 import '../engine/aegis_hive_game.dart';
+import 'widgets/element_badge.dart';
 
 /// Screen 5: Post-Run Debrief with Damage & Mutation Breakdown and 1-tap retry.
 class PostRunDebriefScreen extends StatelessWidget {
@@ -57,160 +60,190 @@ class PostRunDebriefScreen extends StatelessWidget {
             final profile = sessionController.profile;
             final quickUpgrade = _findCheapestAffordableUpgrade(profile);
 
-            return ListView(
-              padding: const EdgeInsets.all(14.0),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(14.0, 14.0, 14.0, 8.0),
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(14.0),
+                        decoration: BoxDecoration(
+                          color: const Color(0xEE0A1328),
+                          borderRadius: BorderRadius.circular(14.0),
+                          border: Border.all(color: accent, width: 1.5),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7.0,
+                                    vertical: 3.0,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: accent.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(6.0),
+                                  ),
+                                  child: Text(
+                                    stage.sectorTag,
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontSize: 11.0,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8.0),
+                                Expanded(
+                                  child: Text(
+                                    outcome.isVictory
+                                        ? 'STAGE CLEARED'
+                                        : 'DOME BREACHED',
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontSize: 18.0,
+                                      fontWeight: FontWeight.w900,
+                                      letterSpacing: 1.0,
+                                    ),
+                                  ),
+                                ),
+                                if (isGodMode)
+                                  const _PillBadge(
+                                    label: '[LAB*]',
+                                    color: Color(0xFFFFD166),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6.0),
+                            Text(
+                              '${stage.name} • Wave ${outcome.waveReached}/15 • ${outcome.enemiesDefeated} kills',
+                              style: const TextStyle(
+                                color: Color(0xFFCBD5E1),
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            if (isGodMode) ...[
+                              const SizedBox(height: 4.0),
+                              const Text(
+                                'Session-only — rewards not saved to disk',
+                                style: TextStyle(
+                                  color: Color(0xFFFFD166),
+                                  fontSize: 11.0,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10.0),
+                      _RewardsSummaryCard(outcome: outcome),
+                      const SizedBox(height: 10.0),
+                      _DamageAndMutationBreakdownCard(outcome: outcome),
+                    ],
+                  ),
+                ),
                 Container(
-                  padding: const EdgeInsets.all(14.0),
-                  decoration: BoxDecoration(
-                    color: const Color(0xEE0A1328),
-                    borderRadius: BorderRadius.circular(14.0),
-                    border: Border.all(color: accent, width: 1.5),
+                  padding: const EdgeInsets.fromLTRB(14.0, 8.0, 14.0, 10.0),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF060C1D),
+                    border: Border(
+                      top: BorderSide(color: Color(0x4438BDF8), width: 1.0),
+                    ),
                   ),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (quickUpgrade != null) ...[
+                        FilledButton.icon(
+                          key: const Key('debrief_upgrade_and_retry'),
+                          onPressed: () async {
+                            await sessionController.purchaseUpgrade(
+                              quickUpgrade.id,
+                            );
+                            if (!context.mounted) {
+                              return;
+                            }
+                            onRetryStage();
+                          },
+                          icon: const Icon(Icons.bolt_rounded),
+                          label: Text(
+                            'BUY ${quickUpgrade.label.toUpperCase()} (${quickUpgrade.cost} SCRAP) & RETRY',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFFFD166),
+                            foregroundColor: const Color(0xFF050814),
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 10.0,
+                              horizontal: 12.0,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6.0),
+                      ],
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7.0,
-                              vertical: 3.0,
-                            ),
-                            decoration: BoxDecoration(
-                              color: accent.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(6.0),
-                            ),
-                            child: Text(
-                              stage.sectorTag,
-                              style: TextStyle(
-                                color: accent,
-                                fontSize: 11.0,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8.0),
                           Expanded(
-                            child: Text(
-                              outcome.isVictory
-                                  ? 'STAGE CLEARED'
-                                  : 'DOME BREACHED',
-                              style: TextStyle(
-                                color: accent,
-                                fontSize: 18.0,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1.0,
+                            child: FilledButton(
+                              key: const Key('debrief_retry'),
+                              onPressed: onRetryStage,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF38BDF8),
+                                foregroundColor: const Color(0xFF050814),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10.0,
+                                ),
+                              ),
+                              child: const Text(
+                                'RETRY STAGE',
+                                style: TextStyle(fontWeight: FontWeight.w800),
                               ),
                             ),
                           ),
-                          if (isGodMode)
-                            const _PillBadge(
-                              label: '[LAB*]',
-                              color: Color(0xFFFFD166),
+                          if (onNextStage != null) ...[
+                            const SizedBox(width: 8.0),
+                            Expanded(
+                              child: FilledButton(
+                                key: const Key('debrief_next_stage'),
+                                onPressed: onNextStage,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF34D399),
+                                  foregroundColor: const Color(0xFF050814),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10.0,
+                                  ),
+                                ),
+                                child: const Text(
+                                  'NEXT STAGE',
+                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                              ),
                             ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 6.0),
-                      Text(
-                        '${stage.name} • Wave ${outcome.waveReached}/15 • ${outcome.enemiesDefeated} kills',
-                        style: const TextStyle(
-                          color: Color(0xFFCBD5E1),
-                          fontSize: 12.5,
-                        ),
-                      ),
-                      if (isGodMode) ...[
-                        const SizedBox(height: 4.0),
-                        const Text(
-                          'Session-only — rewards not saved to disk',
-                          style: TextStyle(
-                            color: Color(0xFFFFD166),
-                            fontSize: 11.0,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10.0),
-                _RewardsSummaryCard(outcome: outcome),
-                const SizedBox(height: 10.0),
-                _DamageAndMutationBreakdownCard(outcome: outcome),
-                const SizedBox(height: 14.0),
-                if (quickUpgrade != null) ...[
-                  FilledButton.icon(
-                    key: const Key('debrief_upgrade_and_retry'),
-                    onPressed: () async {
-                      await sessionController.purchaseUpgrade(quickUpgrade.id);
-                      onRetryStage();
-                    },
-                    icon: const Icon(Icons.bolt_rounded),
-                    label: Text(
-                      'BUY ${quickUpgrade.label.toUpperCase()} (${quickUpgrade.cost} SCRAP) & RETRY',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFFFFD166),
-                      foregroundColor: const Color(0xFF050814),
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 12.0,
-                        horizontal: 12.0,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8.0),
-                ],
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton(
-                        key: const Key('debrief_retry'),
-                        onPressed: onRetryStage,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF38BDF8),
-                          foregroundColor: const Color(0xFF050814),
-                          padding: const EdgeInsets.symmetric(vertical: 12.0),
+                      OutlinedButton(
+                        key: const Key('debrief_hub'),
+                        onPressed: onReturnToHub,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF9EE8FF),
+                          side: const BorderSide(color: Color(0x6638BDF8)),
+                          padding: const EdgeInsets.symmetric(vertical: 10.0),
                         ),
                         child: const Text(
-                          'RETRY STAGE',
+                          'COMMAND HUB',
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
-                    ),
-                    if (onNextStage != null) ...[
-                      const SizedBox(width: 8.0),
-                      Expanded(
-                        child: FilledButton(
-                          key: const Key('debrief_next_stage'),
-                          onPressed: onNextStage,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF34D399),
-                            foregroundColor: const Color(0xFF050814),
-                            padding: const EdgeInsets.symmetric(vertical: 12.0),
-                          ),
-                          child: const Text(
-                            'NEXT STAGE',
-                            style: TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                      ),
                     ],
-                  ],
-                ),
-                const SizedBox(height: 8.0),
-                OutlinedButton(
-                  key: const Key('debrief_hub'),
-                  onPressed: onReturnToHub,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF9EE8FF),
-                    side: const BorderSide(color: Color(0x6638BDF8)),
-                    padding: const EdgeInsets.symmetric(vertical: 12.0),
-                  ),
-                  child: const Text(
-                    'COMMAND HUB',
-                    style: TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
               ],
@@ -387,6 +420,37 @@ class _DamageAndMutationBreakdownCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8.0),
+          Wrap(
+            key: const Key('debrief_run_stats'),
+            spacing: 6.0,
+            runSpacing: 6.0,
+            children: [
+              _StatBadge(
+                label: 'DURATION',
+                value: _formatDuration(outcome.runDurationSeconds),
+              ),
+              _StatBadge(
+                label: 'REACTIONS',
+                value: '${outcome.reactionTriggers}',
+              ),
+              _StatBadge(
+                label: 'FUSIONS',
+                value: '${outcome.fusionActivations}',
+              ),
+              if (outcome.damageMitigatedByMutations > 0 ||
+                  outcome.weaknessBonusDamage > 0) ...[
+                _StatBadge(
+                  label: 'MITIGATED',
+                  value: '${outcome.damageMitigatedByMutations.round()}',
+                ),
+                _StatBadge(
+                  label: 'WEAKNESS BONUS',
+                  value: '+${outcome.weaknessBonusDamage.round()}',
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10.0),
           for (final element in ElementType.values) ...[
             _ElementDamageBarRow(
               element: element,
@@ -457,13 +521,9 @@ class _ElementDamageBarRow extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text(
-                element.displayName,
-                style: TextStyle(
-                  color: accent,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ElementBadge(element: element),
               ),
             ),
             Text(
@@ -516,4 +576,51 @@ class _PillBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+class _StatBadge extends StatelessWidget {
+  const _StatBadge({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E1B36),
+        borderRadius: BorderRadius.circular(8.0),
+        border: Border.all(color: const Color(0x4438BDF8)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$label: ',
+            style: const TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 10.0,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              color: Color(0xFFE6F1FF),
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _formatDuration(double seconds) {
+  final whole = math.max(0, seconds.round());
+  final mins = whole ~/ 60;
+  final secs = whole % 60;
+  return '${mins}m ${secs.toString().padLeft(2, '0')}s';
 }

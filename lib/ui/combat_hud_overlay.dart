@@ -1,4 +1,5 @@
 import 'package:flame/game.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/combat/run_state.dart';
@@ -10,6 +11,7 @@ import '../domain/weapons/weapon_catalog.dart';
 import '../engine/aegis_hive_game.dart';
 import 'card_draft_modal.dart';
 import 'god_mode_lab_bar.dart';
+import 'widgets/dev_performance_overlay.dart';
 import 'widgets/weapon_glyph.dart';
 
 /// Non-overlapping 9:16 Combat Arena layout separating the top command HUD,
@@ -23,6 +25,7 @@ class CombatArenaScaffold extends StatelessWidget {
     this.onOpenCodex,
     this.onToggleGodMode,
     this.onToggleFloatingCallouts,
+    this.onToggleReducedVfx,
     this.onExitToHub,
     this.onOpenDebrief,
   });
@@ -41,6 +44,9 @@ class CombatArenaScaffold extends StatelessWidget {
 
   /// Optional callback persisting/toggling floating callouts.
   final VoidCallback? onToggleFloatingCallouts;
+
+  /// Optional callback persisting/toggling reduced-motion VFX mode.
+  final VoidCallback? onToggleReducedVfx;
 
   /// Optional callback exiting back to Command Hub.
   final VoidCallback? onExitToHub;
@@ -159,6 +165,12 @@ class CombatArenaScaffold extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                              if (kDebugMode)
+                                Positioned(
+                                  top: 6.0,
+                                  right: 8.0,
+                                  child: DevPerformanceOverlay(game: game),
+                                ),
                             ],
                           ),
                         ),
@@ -236,11 +248,14 @@ class CombatArenaScaffold extends StatelessWidget {
                     _PauseModal(
                       isGodMode: isGodMode,
                       floatingCalloutsNotifier: game.floatingCalloutsEnabled,
+                      reducedVfxNotifier: game.reducedVfxEnabled,
                       onResume: () => game.setPaused(false),
                       onRestart: game.restartRun,
                       onToggleCallouts:
                           onToggleFloatingCallouts ??
                           game.toggleFloatingCallouts,
+                      onToggleReducedVfx:
+                          onToggleReducedVfx ?? game.toggleReducedVfx,
                       onOpenCodex: onOpenCodex,
                       onToggleGodMode: onToggleGodMode,
                       onExitToHub: onExitToHub,
@@ -1242,9 +1257,11 @@ class _PauseModal extends StatelessWidget {
   const _PauseModal({
     required this.isGodMode,
     required this.floatingCalloutsNotifier,
+    required this.reducedVfxNotifier,
     required this.onResume,
     required this.onRestart,
     required this.onToggleCallouts,
+    required this.onToggleReducedVfx,
     this.onOpenCodex,
     this.onToggleGodMode,
     this.onExitToHub,
@@ -1252,9 +1269,11 @@ class _PauseModal extends StatelessWidget {
 
   final bool isGodMode;
   final ValueNotifier<bool> floatingCalloutsNotifier;
+  final ValueNotifier<bool> reducedVfxNotifier;
   final VoidCallback onResume;
   final VoidCallback onRestart;
   final VoidCallback onToggleCallouts;
+  final VoidCallback onToggleReducedVfx;
   final VoidCallback? onOpenCodex;
   final VoidCallback? onToggleGodMode;
   final VoidCallback? onExitToHub;
@@ -1318,6 +1337,22 @@ class _PauseModal extends StatelessWidget {
                         onPressed: onToggleCallouts,
                         child: Text(
                           calloutsOn ? 'CALLOUTS: ON' : 'CALLOUTS: OFF',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 8.0),
+                ValueListenableBuilder<bool>(
+                  valueListenable: reducedVfxNotifier,
+                  builder: (context, reducedVfxOn, _) {
+                    return SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        key: const Key('pause_btn_reduced_vfx'),
+                        onPressed: onToggleReducedVfx,
+                        child: Text(
+                          reducedVfxOn ? 'REDUCED VFX: ON' : 'REDUCED VFX: OFF',
                         ),
                       ),
                     );

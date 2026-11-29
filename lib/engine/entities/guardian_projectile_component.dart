@@ -6,8 +6,10 @@ import 'package:flutter/painting.dart';
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/element_type.dart';
 import '../../domain/combat/hit_event.dart';
+import '../../domain/combat/run_state.dart';
 import '../aegis_hive_game.dart';
 import 'enemy_component.dart';
+import 'guardian_weapon_component.dart';
 
 /// Auto-fired Guardian energy round traveling toward an enemy target.
 class GuardianProjectileComponent extends PositionComponent
@@ -20,9 +22,11 @@ class GuardianProjectileComponent extends PositionComponent
     required this.speed,
     this.element = ElementType.kinetic,
     this.applyElementStatus = false,
-    this.targetEnemy,
+    this._targetEnemy,
     this.hitRadius = 6.0,
-  }) : super(
+    this._ownerGuardian,
+  }) : _prevPosition = startPosition.clone(),
+       super(
          position: startPosition,
          size: Vector2(6.0, 16.0),
          anchor: Anchor.center,
@@ -46,11 +50,15 @@ class GuardianProjectileComponent extends PositionComponent
   /// Whether this round inflicts its elemental status tag on hit.
   final bool applyElementStatus;
 
-  /// Optional locked enemy for slight tracking correction.
-  final EnemyComponent? targetEnemy;
-
   /// Collision radius in logical units.
   final double hitRadius;
+
+  EnemyComponent? _targetEnemy;
+  GuardianWeaponComponent? _ownerGuardian;
+  final Vector2 _prevPosition;
+
+  /// Optional locked enemy for slight tracking correction.
+  EnemyComponent? get targetEnemy => _targetEnemy;
 
   final Paint _glowPaint = Paint()..style = PaintingStyle.fill;
   final Paint _corePaint = Paint()..color = const Color(0xFFFFFFFF);
@@ -58,11 +66,22 @@ class GuardianProjectileComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
-    if (game.isSimulationPaused) {
+    if (dt <= 0 || game.isSimulationPaused) {
       return;
     }
 
-    final locked = targetEnemy;
+    if (game.runState.status != RunStatus.active) {
+      removeFromParent();
+      return;
+    }
+
+    final owner = _ownerGuardian;
+    if (owner != null && (!owner.isMounted || owner.isRemoving)) {
+      removeFromParent();
+      return;
+    }
+
+    final locked = _targetEnemy;
     if (locked != null && locked.isMounted && !locked.isDead) {
       final toEnemy = locked.position - position;
       if (toEnemy.length2 > 1e-6) {
@@ -74,6 +93,7 @@ class GuardianProjectileComponent extends PositionComponent
       }
     }
 
+    _prevPosition.setFrom(position);
     position.addScaled(velocity, dt);
 
     for (final enemy in List<EnemyComponent>.of(game.activeEnemies)) {
@@ -81,7 +101,11 @@ class GuardianProjectileComponent extends PositionComponent
         continue;
       }
       final combinedRadius = hitRadius + enemy.stats.radius;
-      if (enemy.position.distanceToSquared(position) <=
+      if (_distancePointToSegmentSquared(
+            enemy.position,
+            _prevPosition,
+            position,
+          ) <=
           combinedRadius * combinedRadius) {
         enemy.applyHit(
           DamageRequest(
@@ -106,6 +130,27 @@ class GuardianProjectileComponent extends PositionComponent
     }
   }
 
+  static double _distancePointToSegmentSquared(
+    Vector2 p,
+    Vector2 a,
+    Vector2 b,
+  ) {
+    final abx = b.x - a.x;
+    final aby = b.y - a.y;
+    final lenSq = abx * abx + aby * aby;
+    if (lenSq <= 1e-6) {
+      final dx = p.x - a.x;
+      final dy = p.y - a.y;
+      return dx * dx + dy * dy;
+    }
+    final t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq).clamp(0.0, 1.0);
+    final projX = a.x + abx * t;
+    final projY = a.y + aby * t;
+    final dx = p.x - projX;
+    final dy = p.y - projY;
+    return dx * dx + dy * dy;
+  }
+
   @override
   void render(Canvas canvas) {
     final accent = AegisHiveGame.colorForElement(element);
@@ -127,5 +172,12 @@ class GuardianProjectileComponent extends PositionComponent
       ..lineTo(cx - 1.6, size.y * 0.46)
       ..close();
     canvas.drawPath(inner, _corePaint);
+  }
+
+  @override
+  void onRemove() {
+    _targetEnemy = null;
+    _ownerGuardian = null;
+    super.onRemove();
   }
 }

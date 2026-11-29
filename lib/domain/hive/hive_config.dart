@@ -133,7 +133,8 @@ class HiveConfig {
 
   /// Restores a [HiveConfig] from JSON, falling back cleanly on bad fields.
   factory HiveConfig.fromJson(Map<String, Object?> json) {
-    final presetName = json['preset'] as String?;
+    final presetRaw = json['preset'];
+    final presetName = presetRaw is String ? presetRaw : null;
     final preset = HiveDifficultyPreset.values.firstWhere(
       (p) => p.name == presetName,
       orElse: () => HiveDifficultyPreset.standard,
@@ -144,16 +145,34 @@ class HiveConfig {
       HiveDifficultyPreset.standard => const HiveConfig.standard(),
       HiveDifficultyPreset.ruthless => const HiveConfig.ruthless(),
       HiveDifficultyPreset.custom => HiveConfig.custom(
-        triggerIntervalWaves:
-            (json['triggerIntervalWaves'] as num?)?.toInt() ?? 3,
-        resistancePercent:
-            (json['resistancePercent'] as num?)?.toDouble() ?? 0.40,
-        weaknessBonusPercent:
-            (json['weaknessBonusPercent'] as num?)?.toDouble() ?? 0.35,
-        maxDamageMutations: (json['maxDamageMutations'] as num?)?.toInt() ?? 2,
-        behavioralMutationEnabled:
-            json['behavioralMutationEnabled'] as bool? ?? true,
+        triggerIntervalWaves: _safeInt(json['triggerIntervalWaves'], 3),
+        resistancePercent: _safeDouble(json['resistancePercent'], 0.40),
+        weaknessBonusPercent: _safeDouble(json['weaknessBonusPercent'], 0.35),
+        maxDamageMutations: _safeInt(json['maxDamageMutations'], 2),
+        behavioralMutationEnabled: json['behavioralMutationEnabled'] is bool
+            ? json['behavioralMutationEnabled'] as bool
+            : true,
       ),
     };
+  }
+
+  static int _safeInt(Object? raw, int fallback) {
+    if (raw is int) {
+      return raw;
+    }
+    if (raw is num && raw.isFinite) {
+      return raw.toInt();
+    }
+    return fallback;
+  }
+
+  static double _safeDouble(Object? raw, double fallback) {
+    if (raw is num) {
+      final value = raw.toDouble();
+      if (value.isFinite) {
+        return value;
+      }
+    }
+    return fallback;
   }
 }

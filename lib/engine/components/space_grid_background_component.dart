@@ -101,6 +101,9 @@ class SpaceGridBackgroundComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
+    if (dt <= 0 || game.isSimulationPaused) {
+      return;
+    }
     _timeSeconds += dt;
   }
 

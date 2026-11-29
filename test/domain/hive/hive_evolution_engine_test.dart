@@ -174,5 +174,128 @@ void main() {
       expect(engine.activeDamageMutations, isEmpty);
       expect(engine.activeBehavioralMutation, isNull);
     });
+
+    test('enforces minimum damage, element share, kill thresholds, wave cooldowns, and resistance floor', () {
+      final engine = HiveEvolutionEngine(config: const HiveConfig.standard());
+      final lowTelemetry = TelemetryTracker()
+        ..recordDamage(ElementType.kinetic, 100.0);
+
+      // Below minDamageForAdaptation (120.0): no mutation at Wave 3.
+      engine.onWaveStarted(3, lowTelemetry);
+      expect(engine.activeDamageMutations, isEmpty);
+
+      // Spread damage thinly (<25% share) across all 5 elements: no mutation.
+      final flatTelemetry = TelemetryTracker();
+      for (final el in ElementType.values) {
+        flatTelemetry.recordDamage(el, 100.0);
+      }
+      engine.onWaveStarted(6, flatTelemetry);
+      expect(engine.activeDamageMutations, isEmpty);
+
+      // Cross both thresholds: triggers Carapace Armor at Wave 9, then blocks repeat on Wave 9.
+      lowTelemetry.recordDamage(ElementType.kinetic, 80.0);
+      engine.onWaveStarted(9, lowTelemetry);
+      expect(engine.activeDamageMutations, hasLength(1));
+      lowTelemetry.recordDamage(ElementType.thermal, 600.0);
+      engine.onWaveStarted(9, lowTelemetry);
+      expect(engine.activeDamageMutations, hasLength(1));
+
+      // Behavioral mutation waits for minKillsForBehavioralAdaptation (5).
+      for (var i = 0; i < 4; i++) {
+        lowTelemetry.recordKill(
+          y: 180.0,
+          wasFocused: false,
+          hadControlTag: false,
+        );
+      }
+      engine.onWaveStarted(9, lowTelemetry);
+      expect(engine.activeBehavioralMutation, isNull);
+
+      lowTelemetry.recordKill(
+        y: 180.0,
+        wasFocused: false,
+        hadControlTag: false,
+      );
+      engine.onWaveStarted(10, lowTelemetry);
+      expect(
+        engine.activeBehavioralMutation,
+        equals(BehavioralMutationId.voidBlinkers),
+      );
+
+      // Resistance floor prevents zero-damage lockout even under extreme resistance.
+      final extremeEngine = HiveEvolutionEngine(
+        config: HiveConfig.custom(
+          triggerIntervalWaves: 2,
+          maxDamageMutations: 2,
+          resistancePercent: 0.90,
+          weaknessBonusPercent: 0.45,
+          behavioralMutationEnabled: true,
+        ),
+      )..applyDamageMutation(DamageMutationId.carapaceArmor);
+      expect(
+        extremeEngine.damageMultiplierFor(ElementType.kinetic),
+        equals(HiveEvolutionEngine.minResistedDamageMultiplier),
+      );
+    });
+
+    test(
+      'records MutationEffectivenessMetrics & debugSummary across all presets',
+      () {
+        for (final config in const <HiveConfig>[
+          HiveConfig.off(),
+          HiveConfig.mild(),
+          HiveConfig.standard(),
+          HiveConfig.ruthless(),
+        ]) {
+          final engine = HiveEvolutionEngine(config: config);
+          final telemetry = TelemetryTracker()
+            ..recordDamage(ElementType.kinetic, 500.0);
+          engine.onWaveStarted(config.triggerIntervalWaves, telemetry);
+
+          final resolver = DamageResolver(
+            random: math.Random(13),
+            hiveEngine: engine,
+          );
+          resolver.resolve(
+            request: const DamageRequest(
+              targetEnemyId: 'm1',
+              baseDamage: 100.0,
+              element: ElementType.kinetic,
+              critChance: 0.0,
+              applyElementStatus: false,
+            ),
+            targetCurrentHp: 500.0,
+            targetStatuses: EnemyStatusContainer(),
+            elapsedTimeSeconds: 1.0,
+          );
+          resolver.resolve(
+            request: const DamageRequest(
+              targetEnemyId: 'm1',
+              baseDamage: 100.0,
+              element: ElementType.thermal,
+              critChance: 0.0,
+              applyElementStatus: false,
+            ),
+            targetCurrentHp: 500.0,
+            targetStatuses: EnemyStatusContainer(),
+            elapsedTimeSeconds: 1.5,
+          );
+
+          final metrics = engine.effectivenessMetrics;
+          if (!config.isEnabled) {
+            expect(metrics.adaptationCount, equals(0));
+            expect(metrics.resistedHits, equals(0));
+            expect(metrics.weaknessHits, equals(0));
+          } else {
+            expect(metrics.adaptationCount, greaterThanOrEqualTo(1));
+            expect(metrics.resistedHits, equals(1));
+            expect(metrics.weaknessHits, equals(1));
+            expect(metrics.damageMitigated, greaterThan(0.0));
+            expect(metrics.weaknessBonusDamage, greaterThan(0.0));
+          }
+          expect(engine.debugSummary(), contains('Adaptations='));
+        }
+      },
+    );
   });
 }

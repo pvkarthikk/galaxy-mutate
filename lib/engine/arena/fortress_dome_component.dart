@@ -183,9 +183,18 @@ class FortressDomeComponent extends PositionComponent
     textDirection: TextDirection.ltr,
   )..layout();
 
+  /// Resets dome animation and damage flash timers for a fresh run.
+  void reset() {
+    _pulseTime = 0.0;
+    _damageFlashTimer = 0.0;
+  }
+
   @override
   void update(double dt) {
     super.update(dt);
+    if (dt <= 0 || game.isSimulationPaused) {
+      return;
+    }
     _pulseTime += dt;
     if (_damageFlashTimer > 0) {
       _damageFlashTimer = math.max(0.0, _damageFlashTimer - dt);

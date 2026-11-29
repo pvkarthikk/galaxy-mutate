@@ -36,6 +36,7 @@ class TurretComponent extends PositionComponent
 
   WeaponDefinition _definition;
   int _level;
+  int _weaponGeneration = 0;
   double _cooldownSeconds = 0.0;
   double _jamRemainingSeconds = 0.0;
   double _sweepPhase = 0.0;
@@ -44,6 +45,9 @@ class TurretComponent extends PositionComponent
   double _muzzleFlashTimer = 0.0;
   String? _focusTargetId;
   int _focusRampStacks = 0;
+
+  /// Generation counter incremented whenever this turret swaps weapons.
+  int get weaponGeneration => _weaponGeneration;
 
   /// Active [WeaponDefinition] mounted in this slot.
   WeaponDefinition get definition => _definition;
@@ -70,6 +74,7 @@ class TurretComponent extends PositionComponent
 
   /// Replaces the mounted weapon with [nextDefinition] at [level].
   void setWeapon(WeaponDefinition nextDefinition, {int level = 1}) {
+    _weaponGeneration++;
     _definition = nextDefinition;
     _level = level.clamp(1, 5);
     _cooldownSeconds = 0.0;
@@ -96,6 +101,10 @@ class TurretComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
+    if (dt <= 0 || game.isSimulationPaused) {
+      return;
+    }
+
     _sweepPhase += dt;
     if (_recoilOffset > 0) {
       _recoilOffset = math.max(0.0, _recoilOffset - 28.0 * dt);
@@ -106,10 +115,6 @@ class TurretComponent extends PositionComponent
 
     if (_jamRemainingSeconds > 0) {
       _jamRemainingSeconds = math.max(0.0, _jamRemainingSeconds - dt);
-      return;
-    }
-
-    if (game.isSimulationPaused) {
       return;
     }
 
@@ -194,6 +199,9 @@ class TurretComponent extends PositionComponent
     final count = s.projectileCount;
     const spread = 0.56;
     for (var i = 0; i < count; i++) {
+      if (!game.canSpawnPooledProjectile) {
+        break;
+      }
       final offset = count == 1 ? 0.0 : (i / (count - 1) - 0.5) * spread;
       final theta = baseAngle + offset;
       final velocity = Vector2(math.cos(theta), math.sin(theta)) * 490.0;
@@ -217,6 +225,8 @@ class TurretComponent extends PositionComponent
           specialPower: s.specialPower,
           dropMineOnHit: i == count ~/ 2,
           lifetimeSeconds: 1.4,
+          ownerTurret: this,
+          ownerGeneration: _weaponGeneration,
         );
       game.world.add(pellet);
     }
@@ -279,6 +289,9 @@ class TurretComponent extends PositionComponent
   void _fireFlamewheel(WeaponLevelStats s, double baseAngle) {
     final count = s.projectileCount;
     for (var i = 0; i < count; i++) {
+      if (!game.canSpawnPooledProjectile) {
+        break;
+      }
       final offset = count == 1 ? 0.0 : (i / (count - 1) - 0.5) * 0.45;
       final theta = baseAngle + offset;
       final velocity = Vector2(math.cos(theta), math.sin(theta)) * 310.0;
@@ -302,6 +315,8 @@ class TurretComponent extends PositionComponent
           specialPower: s.specialPower,
           bouncesRemaining: s.specialPower.round(),
           lifetimeSeconds: 4.5,
+          ownerTurret: this,
+          ownerGeneration: _weaponGeneration,
         );
       game.world.add(blade);
     }
@@ -316,6 +331,9 @@ class TurretComponent extends PositionComponent
     }
 
     for (var i = 0; i < s.projectileCount; i++) {
+      if (!game.canSpawnPooledProjectile) {
+        break;
+      }
       final target = i == 0 ? primaryTarget : enemies[i % enemies.length];
       final angleOffset = (i - (s.projectileCount - 1) / 2) * 0.26;
       final launchAngle = -math.pi / 2 + angleOffset;
@@ -341,6 +359,8 @@ class TurretComponent extends PositionComponent
           specialPower: s.specialPower,
           targetEnemy: target,
           lifetimeSeconds: 3.5,
+          ownerTurret: this,
+          ownerGeneration: _weaponGeneration,
         );
       game.world.add(missile);
     }
@@ -524,6 +544,9 @@ class TurretComponent extends PositionComponent
     double baseAngle,
   ) {
     for (var i = 0; i < s.projectileCount; i++) {
+      if (!game.canSpawnPooledProjectile) {
+        break;
+      }
       final offset = s.projectileCount == 1
           ? 0.0
           : (i / (s.projectileCount - 1) - 0.5) * 0.85;
@@ -550,6 +573,8 @@ class TurretComponent extends PositionComponent
           canSplit: true,
           targetEnemy: primaryTarget,
           lifetimeSeconds: 4.0,
+          ownerTurret: this,
+          ownerGeneration: _weaponGeneration,
         );
       game.world.add(wasp);
     }

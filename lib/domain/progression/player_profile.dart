@@ -4,7 +4,9 @@ import '../hive/hive_config.dart';
 import '../synergy/fusion_models.dart';
 import '../weapons/weapon_id.dart';
 import 'meta_upgrades.dart';
+import 'offline_stats.dart';
 import 'run_outcome.dart';
+import 'save_schema_migrator.dart';
 import 'stage_catalog.dart';
 
 /// Immutable offline save profile capturing currencies, stage unlocks,
@@ -25,17 +27,20 @@ class PlayerProfile {
     required Set<WeaponPairKey> discoveredFusions,
     required this.hiveConfig,
     this.showFloatingCallouts = true,
+    this.reducedVfx = false,
     this.totalRunsPlayed = 0,
     this.totalVictories = 0,
+    OfflineAnalyticsStats? analytics,
   }) : clearedStages = Set<int>.unmodifiable(clearedStages),
        upgradeLevels = Map<PermanentUpgradeId, int>.unmodifiable(upgradeLevels),
        unlockedChips = Set<ChipId>.unmodifiable(unlockedChips),
        equippedChips = List<ChipId>.unmodifiable(equippedChips),
        unlockedWeapons = Set<WeaponId>.unmodifiable(unlockedWeapons),
-       discoveredFusions = Set<WeaponPairKey>.unmodifiable(discoveredFusions);
+       discoveredFusions = Set<WeaponPairKey>.unmodifiable(discoveredFusions),
+       analytics = analytics ?? OfflineAnalyticsStats.empty();
 
   /// Current JSON save schema version.
-  static const int currentSchemaVersion = 1;
+  static const int currentSchemaVersion = 3;
 
   /// Fresh offline save profile for a new commander.
   factory PlayerProfile.initial() {
@@ -57,6 +62,7 @@ class PlayerProfile {
       discoveredFusions: const <WeaponPairKey>{},
       hiveConfig: const HiveConfig.standard(),
       showFloatingCallouts: true,
+      reducedVfx: false,
       totalRunsPlayed: 0,
       totalVictories: 0,
     );
@@ -92,36 +98,39 @@ class PlayerProfile {
       discoveredFusions: Set<WeaponPairKey>.from(source.discoveredFusions),
       hiveConfig: source.hiveConfig,
       showFloatingCallouts: source.showFloatingCallouts,
+      reducedVfx: source.reducedVfx,
       totalRunsPlayed: source.totalRunsPlayed,
       totalVictories: source.totalVictories,
+      analytics: source.analytics.deepCopy(),
     );
   }
 
-  /// Deserializes a [PlayerProfile] safely, clamping/sanitizing corrupt fields.
+  /// Deserializes a [PlayerProfile] safely, migrating older schemas and
+  /// sanitizing invalid or missing fields without throwing type errors.
   factory PlayerProfile.fromJson(Map<String, Object?> json) {
-    final schema = (json['schemaVersion'] as num?)?.toInt() ?? 0;
-    if (schema < 1) {
-      throw const FormatException('Invalid schemaVersion');
-    }
+    final migrated = SaveSchemaMigrator.migrate(json);
 
-    final rawScrap = (json['scrap'] as num?)?.toInt() ?? 0;
-    final rawBlueprints = (json['blueprints'] as num?)?.toInt() ?? 0;
-    final highestStage = ((json['highestStageUnlocked'] as num?)?.toInt() ?? 1)
-        .clamp(1, StageCatalog.totalStages);
-    final selectedStage = ((json['selectedStage'] as num?)?.toInt() ?? 1).clamp(
-      1,
-      highestStage,
+    final rawScrap = SaveSchemaMigrator.safeInt(migrated['scrap'], fallback: 0);
+    final rawBlueprints = SaveSchemaMigrator.safeInt(
+      migrated['blueprints'],
+      fallback: 0,
     );
+    final highestStage = SaveSchemaMigrator.safeInt(
+      migrated['highestStageUnlocked'],
+      fallback: 1,
+    ).clamp(1, StageCatalog.totalStages);
+    final selectedStage = SaveSchemaMigrator.safeInt(
+      migrated['selectedStage'],
+      fallback: 1,
+    ).clamp(1, highestStage);
 
     final cleared = <int>{};
-    final rawCleared = json['clearedStages'];
+    final rawCleared = migrated['clearedStages'];
     if (rawCleared is List<Object?>) {
       for (final entry in rawCleared) {
-        if (entry is num) {
-          final stageNum = entry.toInt();
-          if (stageNum >= 1 && stageNum <= StageCatalog.totalStages) {
-            cleared.add(stageNum);
-          }
+        final stageNum = SaveSchemaMigrator.safeInt(entry, fallback: 0);
+        if (stageNum >= 1 && stageNum <= StageCatalog.totalStages) {
+          cleared.add(stageNum);
         }
       }
     }
@@ -129,23 +138,29 @@ class PlayerProfile {
     final upgrades = <PermanentUpgradeId, int>{
       for (final id in PermanentUpgradeId.values) id: 0,
     };
-    final rawUpgrades = json['upgradeLevels'];
-    if (rawUpgrades is Map<Object?, Object?>) {
+    final rawUpgrades = SaveSchemaMigrator.safeStringMap(
+      migrated['upgradeLevels'],
+    );
+    if (rawUpgrades != null) {
       for (final id in PermanentUpgradeId.values) {
-        final rawLv = rawUpgrades[id.name];
-        if (rawLv is num) {
+        final rawLv = SaveSchemaMigrator.safeInt(
+          rawUpgrades[id.name],
+          fallback: -1,
+        );
+        if (rawLv >= 0) {
           final spec = MetaProgressionCatalog.upgradeSpec(id);
-          upgrades[id] = rawLv.toInt().clamp(0, spec.maxLevel);
+          upgrades[id] = rawLv.clamp(0, spec.maxLevel);
         }
       }
     }
 
     final unlockedChips = <ChipId>{};
-    final rawUnlockedChips = json['unlockedChips'];
+    final rawUnlockedChips = migrated['unlockedChips'];
     if (rawUnlockedChips is List<Object?>) {
       for (final item in rawUnlockedChips) {
-        if (item is String) {
-          final match = _enumByName(ChipId.values, item);
+        final name = SaveSchemaMigrator.safeString(item);
+        if (name != null) {
+          final match = _enumByName(ChipId.values, name);
           if (match != null) {
             unlockedChips.add(match);
           }
@@ -154,14 +169,15 @@ class PlayerProfile {
     }
 
     final equippedChips = <ChipId>[];
-    final rawEquippedChips = json['equippedChips'];
+    final rawEquippedChips = migrated['equippedChips'];
     if (rawEquippedChips is List<Object?>) {
       for (final item in rawEquippedChips) {
         if (equippedChips.length >= MetaProgressionCatalog.maxEquippedChips) {
           break;
         }
-        if (item is String) {
-          final match = _enumByName(ChipId.values, item);
+        final name = SaveSchemaMigrator.safeString(item);
+        if (name != null) {
+          final match = _enumByName(ChipId.values, name);
           if (match != null &&
               unlockedChips.contains(match) &&
               !equippedChips.contains(match)) {
@@ -174,11 +190,12 @@ class PlayerProfile {
     final unlockedWeapons = Set<WeaponId>.from(
       MetaProgressionCatalog.starterWeapons,
     );
-    final rawUnlockedWeapons = json['unlockedWeapons'];
+    final rawUnlockedWeapons = migrated['unlockedWeapons'];
     if (rawUnlockedWeapons is List<Object?>) {
       for (final item in rawUnlockedWeapons) {
-        if (item is String) {
-          final match = _enumByName(WeaponId.values, item);
+        final name = SaveSchemaMigrator.safeString(item);
+        if (name != null) {
+          final match = _enumByName(WeaponId.values, name);
           if (match != null) {
             unlockedWeapons.add(match);
           }
@@ -187,11 +204,12 @@ class PlayerProfile {
     }
 
     final discovered = <WeaponPairKey>{};
-    final rawFusions = json['discoveredFusions'];
+    final rawFusions = migrated['discoveredFusions'];
     if (rawFusions is List<Object?>) {
       for (final item in rawFusions) {
-        if (item is String) {
-          final parsed = WeaponPairKey.tryParse(item);
+        final rawKey = SaveSchemaMigrator.safeString(item);
+        if (rawKey != null) {
+          final parsed = WeaponPairKey.tryParse(rawKey);
           if (parsed != null) {
             discovered.add(parsed);
           }
@@ -199,13 +217,22 @@ class PlayerProfile {
       }
     }
 
-    final rawHive = json['hiveConfig'];
-    final hiveConfig = rawHive is Map<Object?, Object?>
-        ? HiveConfig.fromJson(<String, Object?>{
-            for (final entry in rawHive.entries)
-              if (entry.key is String) entry.key as String: entry.value,
-          })
+    final rawHive = SaveSchemaMigrator.safeStringMap(migrated['hiveConfig']);
+    final hiveConfig = rawHive != null
+        ? HiveConfig.fromJson(rawHive)
         : const HiveConfig.standard();
+
+    final totalRunsPlayed = math.max(
+      0,
+      SaveSchemaMigrator.safeInt(migrated['totalRunsPlayed'], fallback: 0),
+    );
+    final totalVictories = math.max(
+      0,
+      math.min(
+        totalRunsPlayed,
+        SaveSchemaMigrator.safeInt(migrated['totalVictories'], fallback: 0),
+      ),
+    );
 
     return PlayerProfile(
       schemaVersion: currentSchemaVersion,
@@ -220,14 +247,18 @@ class PlayerProfile {
       unlockedWeapons: unlockedWeapons,
       discoveredFusions: discovered,
       hiveConfig: hiveConfig,
-      showFloatingCallouts: json['showFloatingCallouts'] as bool? ?? true,
-      totalRunsPlayed: math.max(
-        0,
-        (json['totalRunsPlayed'] as num?)?.toInt() ?? 0,
+      showFloatingCallouts: SaveSchemaMigrator.safeBool(
+        migrated['showFloatingCallouts'],
+        fallback: true,
       ),
-      totalVictories: math.max(
-        0,
-        (json['totalVictories'] as num?)?.toInt() ?? 0,
+      reducedVfx: SaveSchemaMigrator.safeBool(
+        migrated['reducedVfx'],
+        fallback: false,
+      ),
+      totalRunsPlayed: totalRunsPlayed,
+      totalVictories: totalVictories,
+      analytics: OfflineAnalyticsStats.fromJson(
+        SaveSchemaMigrator.safeStringMap(migrated['analytics']),
       ),
     );
   }
@@ -271,11 +302,17 @@ class PlayerProfile {
   /// Whether floating combat damage/reaction callouts are shown in arena.
   final bool showFloatingCallouts;
 
+  /// Whether reduced-motion / reduced-particle accessibility mode is active.
+  final bool reducedVfx;
+
   /// Lifetime completed/ended runs.
   final int totalRunsPlayed;
 
   /// Lifetime Stage Boss victories.
   final int totalVictories;
+
+  /// Offline-only cumulative stats, weapon usage, and recent run history.
+  final OfflineAnalyticsStats analytics;
 
   /// Returns an independent deep clone with fresh collection instances.
   PlayerProfile deepCopy() {
@@ -293,8 +330,10 @@ class PlayerProfile {
       discoveredFusions: Set<WeaponPairKey>.from(discoveredFusions),
       hiveConfig: HiveConfig.fromJson(hiveConfig.toJson()),
       showFloatingCallouts: showFloatingCallouts,
+      reducedVfx: reducedVfx,
       totalRunsPlayed: totalRunsPlayed,
       totalVictories: totalVictories,
+      analytics: analytics.deepCopy(),
     );
   }
 
@@ -439,6 +478,7 @@ class PlayerProfile {
       discoveredFusions: nextDiscovered,
       totalRunsPlayed: totalRunsPlayed + 1,
       totalVictories: totalVictories + (outcome.isVictory ? 1 : 0),
+      analytics: analytics.recordRun(outcome),
     );
   }
 
@@ -456,8 +496,10 @@ class PlayerProfile {
     Set<WeaponPairKey>? discoveredFusions,
     HiveConfig? hiveConfig,
     bool? showFloatingCallouts,
+    bool? reducedVfx,
     int? totalRunsPlayed,
     int? totalVictories,
+    OfflineAnalyticsStats? analytics,
   }) {
     final nextHighest = (highestStageUnlocked ?? this.highestStageUnlocked)
         .clamp(1, StageCatalog.totalStages);
@@ -478,8 +520,10 @@ class PlayerProfile {
       discoveredFusions: discoveredFusions ?? this.discoveredFusions,
       hiveConfig: hiveConfig ?? this.hiveConfig,
       showFloatingCallouts: showFloatingCallouts ?? this.showFloatingCallouts,
+      reducedVfx: reducedVfx ?? this.reducedVfx,
       totalRunsPlayed: totalRunsPlayed ?? this.totalRunsPlayed,
       totalVictories: totalVictories ?? this.totalVictories,
+      analytics: analytics ?? this.analytics,
     );
   }
 
@@ -507,8 +551,10 @@ class PlayerProfile {
       'discoveredFusions': sortedFusions,
       'hiveConfig': hiveConfig.toJson(),
       'showFloatingCallouts': showFloatingCallouts,
+      'reducedVfx': reducedVfx,
       'totalRunsPlayed': totalRunsPlayed,
       'totalVictories': totalVictories,
+      'analytics': analytics.toJson(),
     };
   }
 

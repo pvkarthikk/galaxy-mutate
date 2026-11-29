@@ -36,11 +36,32 @@ jobs:
       - name: Verify code formatting
         run: dart format --output=none --set-exit-if-changed .
 
+      - name: Verify architecture boundaries
+        shell: bash
+        run: |
+          if grep -rnE "package:(flutter|flame)" lib/domain/; then
+            echo "Pure-Dart boundary violated in lib/domain/"
+            exit 1
+          fi
+          if grep -rn "package:flutter/material.dart" lib/; then
+            echo "Disallowed package:flutter/material.dart import in lib/"
+            exit 1
+          fi
+
       - name: Run static analysis
-        run: flutter analyze --fatal-infos --fatal-warnings
+        run: |
+          dart analyze
+          flutter analyze --fatal-infos --fatal-warnings
 
       - name: Run unit and widget tests
         run: flutter test --coverage
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov-${{ github.run_number }}
+          path: coverage/lcov.info
+          retention-days: 14
 
   build-apk:
     name: Build Android APK

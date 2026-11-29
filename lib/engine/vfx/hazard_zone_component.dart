@@ -37,7 +37,31 @@ class HazardZoneComponent extends PositionComponent
          size: Vector2.all(radius * 2),
          anchor: Anchor.center,
          priority: 4,
-       );
+       ) {
+    final c = Offset(radius, radius);
+    _cachedZoneRect = Rect.fromCircle(center: c, radius: radius);
+    _cachedOuterArcRect = Rect.fromCircle(center: c, radius: radius * 0.72);
+    _cachedInnerArcRect = Rect.fromCircle(center: c, radius: radius * 0.42);
+    _cachedZoneShader = switch (kind) {
+      HazardZoneKind.napalmZone => const RadialGradient(
+        colors: <Color>[
+          Color.fromRGBO(255, 160, 64, 0.28),
+          Color.fromRGBO(249, 115, 22, 0.14),
+          Color.fromRGBO(249, 115, 22, 0.0),
+        ],
+        stops: <double>[0.0, 0.55, 1.0],
+      ).createShader(_cachedZoneRect),
+      HazardZoneKind.gravityWell => const RadialGradient(
+        colors: <Color>[
+          Color.fromRGBO(124, 58, 237, 0.34),
+          Color.fromRGBO(167, 139, 250, 0.14),
+          Color.fromRGBO(124, 58, 237, 0.0),
+        ],
+        stops: <double>[0.0, 0.58, 1.0],
+      ).createShader(_cachedZoneRect),
+      HazardZoneKind.shrapnelMine => null,
+    };
+  }
 
   /// Behavioral archetype of this hazard zone.
   final HazardZoneKind kind;
@@ -72,6 +96,11 @@ class HazardZoneComponent extends PositionComponent
   /// Fusion recursion depth propagated to [DamageRequest]s.
   final int recursionDepth;
 
+  late final Rect _cachedZoneRect;
+  late final Rect _cachedOuterArcRect;
+  late final Rect _cachedInnerArcRect;
+  late final Shader? _cachedZoneShader;
+
   double _age = 0.0;
   double _tickCooldown = 0.0;
   bool _detonated = false;
@@ -84,7 +113,7 @@ class HazardZoneComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
-    if (game.isSimulationPaused) {
+    if (dt <= 0 || game.isSimulationPaused || _detonated) {
       return;
     }
 
@@ -261,17 +290,14 @@ class HazardZoneComponent extends PositionComponent
         );
 
       case HazardZoneKind.napalmZone:
-        // Soft atmospheric radial plasma ember pool (zero harsh circle border).
-        final poolRect = Rect.fromCircle(center: center, radius: radius);
-        final poolShader = RadialGradient(
-          colors: [
-            Color.fromRGBO(255, 160, 64, 0.28 * lifeAlpha),
-            Color.fromRGBO(249, 115, 22, 0.14 * lifeAlpha),
-            Color.fromRGBO(249, 115, 22, 0.0),
-          ],
-          stops: const [0.0, 0.55, 1.0],
-        ).createShader(poolRect);
-        canvas.drawCircle(center, radius, _fillPaint..shader = poolShader);
+        // Soft atmospheric radial plasma ember pool (cached shader).
+        canvas.drawCircle(
+          center,
+          radius,
+          _fillPaint
+            ..shader = _cachedZoneShader
+            ..color = Color.fromRGBO(255, 255, 255, lifeAlpha),
+        );
         _fillPaint.shader = null;
 
         // Animated shimmering embers & rising sparks inside the molten pool.
@@ -297,17 +323,14 @@ class HazardZoneComponent extends PositionComponent
         }
 
       case HazardZoneKind.gravityWell:
-        // Cosmic gravitational lensing gradient + rotating spiral accretion arms.
-        final wellRect = Rect.fromCircle(center: center, radius: radius);
-        final wellShader = RadialGradient(
-          colors: [
-            Color.fromRGBO(124, 58, 237, 0.34 * lifeAlpha),
-            Color.fromRGBO(167, 139, 250, 0.14 * lifeAlpha),
-            Color.fromRGBO(124, 58, 237, 0.0),
-          ],
-          stops: const [0.0, 0.58, 1.0],
-        ).createShader(wellRect);
-        canvas.drawCircle(center, radius, _fillPaint..shader = wellShader);
+        // Cosmic gravitational lensing gradient (cached shader) + spiral arcs.
+        canvas.drawCircle(
+          center,
+          radius,
+          _fillPaint
+            ..shader = _cachedZoneShader
+            ..color = Color.fromRGBO(255, 255, 255, lifeAlpha),
+        );
         _fillPaint.shader = null;
 
         // 3 Rotating curved spiral accretion arcs drawing inward.
@@ -319,7 +342,7 @@ class HazardZoneComponent extends PositionComponent
                 .withValues(alpha: 0.68 * lifeAlpha)
             ..strokeWidth = 1.6;
           canvas.drawArc(
-            Rect.fromCircle(center: center, radius: radius * 0.72),
+            _cachedOuterArcRect,
             baseAngle,
             1.25,
             false,
@@ -330,7 +353,7 @@ class HazardZoneComponent extends PositionComponent
                 .withValues(alpha: 0.78 * lifeAlpha)
             ..strokeWidth = 1.2;
           canvas.drawArc(
-            Rect.fromCircle(center: center, radius: radius * 0.42),
+            _cachedInnerArcRect,
             baseAngle + 0.55,
             1.35,
             false,

@@ -138,12 +138,28 @@ class EnemyComponent extends PositionComponent
 
   /// Resolves a structured [DamageRequest] through [AegisHiveGame]'s pipeline.
   HitEvent applyHit(DamageRequest request) {
+    if (_hasTerminated || isDead || isRemoving || !isMounted) {
+      return HitEvent(
+        targetEnemyId: enemyId,
+        element: request.element,
+        sourceWeaponId: request.sourceWeaponId,
+        rawDamage: 0.0,
+        finalDamage: 0.0,
+        isCrit: false,
+        isKill: false,
+        appliedTag: null,
+        isReactionDamage: request.isReactionDamage,
+        recursionDepth: request.recursionDepth,
+        targetX: position.x,
+        targetY: position.y,
+      );
+    }
     return game.processEnemyHit(this, request);
   }
 
   /// Applies [amount] raw damage (used after resolution or by DoT ticks).
   void applyRawDamage(double amount) {
-    if (_hasTerminated || amount <= 0 || !amount.isFinite) {
+    if (_hasTerminated || !isMounted || amount <= 0 || !amount.isFinite) {
       return;
     }
 
@@ -152,8 +168,10 @@ class EnemyComponent extends PositionComponent
 
     if (currentHp <= 0) {
       _hasTerminated = true;
-      statuses.clear();
+      // Record kill telemetry before clearing statuses so controlCoverage
+      // accurately observes active control/status tags on the defeated enemy.
       game.onEnemyDefeated(this);
+      statuses.clear();
       removeFromParent();
     }
   }
@@ -206,13 +224,12 @@ class EnemyComponent extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
+    if (dt <= 0 || game.isSimulationPaused || _hasTerminated) {
+      return;
+    }
     _ageSeconds += dt;
     if (_hitFlashTimer > 0) {
       _hitFlashTimer = math.max(0.0, _hitFlashTimer - dt);
-    }
-
-    if (game.isSimulationPaused || _hasTerminated) {
-      return;
     }
 
     final burnDamage = statuses.tick(dt);
@@ -331,6 +348,17 @@ class EnemyComponent extends PositionComponent
       game.onEnemyReachedDome(this);
       removeFromParent();
     }
+  }
+
+  @override
+  void onRemove() {
+    _hasTerminated = true;
+    statuses.clear();
+    final parentGame = findGame();
+    if (parentGame is AegisHiveGame) {
+      parentGame.unregisterEnemy(this);
+    }
+    super.onRemove();
   }
 
   @override

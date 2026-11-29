@@ -2,6 +2,7 @@ import '../combat/element_type.dart';
 import '../hive/mutations.dart';
 import '../hive/telemetry_tracker.dart';
 import '../synergy/fusion_models.dart';
+import '../weapons/weapon_id.dart';
 import 'stage_catalog.dart';
 
 /// Immutable summary produced at the end of a combat run (victory or defeat).
@@ -23,6 +24,13 @@ class RunOutcomeSummary {
     this.triggeredDamageMutations = const <DamageMutationId>[],
     this.triggeredBehavioralMutation,
     this.telemetrySnapshot,
+    this.runDurationSeconds = 0.0,
+    this.reactionTriggers = 0,
+    this.fusionActivations = 0,
+    this.damageMitigatedByMutations = 0.0,
+    this.weaknessBonusDamage = 0.0,
+    this.equippedWeapons = const <WeaponId>{},
+    this.dailyChallengeDateKey,
   });
 
   /// Stage played in this run (`1..15`).
@@ -70,6 +78,27 @@ class RunOutcomeSummary {
   /// Complete end-of-run telemetry snapshot, if captured.
   final TelemetrySnapshot? telemetrySnapshot;
 
+  /// Active combat run duration in seconds.
+  final double runDurationSeconds;
+
+  /// Total cross-element reactions triggered during the run.
+  final int reactionTriggers;
+
+  /// Total Layer-2 donated mini-payload activations during the run.
+  final int fusionActivations;
+
+  /// Total player damage mitigated by Hive resistances during the run.
+  final double damageMitigatedByMutations;
+
+  /// Total bonus damage dealt by exploiting Hive mutation weaknesses.
+  final double weaknessBonusDamage;
+
+  /// Distinct turret weapons equipped during the run.
+  final Set<WeaponId> equippedWeapons;
+
+  /// Daily Seeded Challenge `YYYY-MM-DD` date key, or `null` for normal runs.
+  final String? dailyChallengeDateKey;
+
   /// Total Scrap credited to the player profile.
   int get totalScrapAwarded =>
       runScrapEarned + (isVictory ? clearBonusScrap : 0);
@@ -107,6 +136,13 @@ abstract final class ProgressionEconomy {
     List<DamageMutationId> triggeredDamageMutations =
         const <DamageMutationId>[],
     BehavioralMutationId? triggeredBehavioralMutation,
+    double runDurationSeconds = 0.0,
+    int reactionTriggers = 0,
+    int fusionActivations = 0,
+    double damageMitigatedByMutations = 0.0,
+    double weaknessBonusDamage = 0.0,
+    Set<WeaponId> equippedWeapons = const <WeaponId>{},
+    String? dailyChallengeDateKey,
   }) {
     final stage = StageCatalog.stageFor(stageNumber);
     final clearScrap = isVictory ? stage.clearBonusScrap : 0;
@@ -140,6 +176,21 @@ abstract final class ProgressionEconomy {
       ),
       triggeredBehavioralMutation: triggeredBehavioralMutation,
       telemetrySnapshot: telemetrySnapshot,
+      runDurationSeconds: runDurationSeconds.isFinite && runDurationSeconds > 0
+          ? runDurationSeconds
+          : 0.0,
+      reactionTriggers: reactionTriggers < 0 ? 0 : reactionTriggers,
+      fusionActivations: fusionActivations < 0 ? 0 : fusionActivations,
+      damageMitigatedByMutations:
+          damageMitigatedByMutations.isFinite && damageMitigatedByMutations > 0
+          ? damageMitigatedByMutations
+          : 0.0,
+      weaknessBonusDamage:
+          weaknessBonusDamage.isFinite && weaknessBonusDamage > 0
+          ? weaknessBonusDamage
+          : 0.0,
+      equippedWeapons: Set<WeaponId>.unmodifiable(equippedWeapons),
+      dailyChallengeDateKey: dailyChallengeDateKey,
     );
   }
 

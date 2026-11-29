@@ -202,7 +202,10 @@ class RunState {
 
   /// Applies [amount] damage to shield first, overflowing into dome HP.
   RunState applyDomeDamage(double amount) {
-    if (status != RunStatus.active || amount <= 0 || godShieldEnabled) {
+    if (status != RunStatus.active ||
+        !amount.isFinite ||
+        amount <= 0 ||
+        godShieldEnabled) {
       return this;
     }
 
@@ -222,7 +225,7 @@ class RunState {
 
   /// Suppresses Fortress Dome shield regeneration for [seconds].
   RunState suppressShieldRegen(double seconds) {
-    if (status != RunStatus.active || seconds <= 0) {
+    if (status != RunStatus.active || !seconds.isFinite || seconds <= 0) {
       return this;
     }
     return copyWith(
@@ -235,7 +238,7 @@ class RunState {
 
   /// Advances shield regeneration delay timer and restores shield when eligible.
   RunState tickShieldRegen(double dt) {
-    if (status != RunStatus.active || dt <= 0) {
+    if (status != RunStatus.active || !dt.isFinite || dt <= 0) {
       return this;
     }
 
@@ -364,7 +367,7 @@ class RunState {
 
   /// Advances both Ultimate cooldown/active timers by [dt] seconds.
   RunState tickUltimates(double dt) {
-    if (status != RunStatus.active || dt <= 0) {
+    if (status != RunStatus.active || !dt.isFinite || dt <= 0) {
       return this;
     }
     final nextOverdrive = overdriveUlt.tick(dt);

@@ -78,6 +78,9 @@ class FloatingCalloutComponent extends PositionComponent {
   @override
   void update(double dt) {
     super.update(dt);
+    if (dt <= 0) {
+      return;
+    }
     _age += dt;
     if (_age >= _duration) {
       removeFromParent();
@@ -95,10 +98,15 @@ class FloatingCalloutComponent extends PositionComponent {
 
   @override
   void onRemove() {
-    if (!_released && _pool != null) {
+    final pool = _pool;
+    if (!_released && pool != null) {
       _released = true;
-      _pool!.release(this);
+      pool.release(this);
     }
+    _pool = null;
+    _age = 0.0;
+    _text = '';
+    _lastAlphaBucket = -1;
     super.onRemove();
   }
 }
@@ -116,6 +124,24 @@ class FloatingCalloutPool {
 
   /// Number of idle callouts currently held in the pool.
   int get pooledCount => _pool.pooledCount;
+
+  /// Number of active checked-out callouts.
+  int get activeCount => _pool.activeCount;
+
+  /// Total callout instances allocated by this pool.
+  int get totalCreated => _pool.totalCreated;
+
+  /// Total callout acquisitions requested from this pool.
+  int get totalAcquires => _pool.totalAcquires;
+
+  /// Number of callout acquisitions satisfied from idle pool stock.
+  int get poolHits => _pool.poolHits;
+
+  /// Peak concurrent active callouts observed.
+  int get peakActiveCount => _pool.peakActiveCount;
+
+  /// Pool reuse hit rate in `[0.0, 1.0]`.
+  double get hitRate => _pool.hitRate;
 
   /// Spawns a rising callout [text] at [origin] in [world].
   void spawnCallout(

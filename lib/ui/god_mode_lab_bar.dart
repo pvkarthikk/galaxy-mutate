@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/hive/hive_evolution_engine.dart';
@@ -109,6 +110,23 @@ class _GodModeLabBarState extends State<GodModeLabBar> {
                     },
                   ),
                 ),
+                if (kDebugMode) ...[
+                  const SizedBox(width: 6.0),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: widget.game.showDevPerfOverlay,
+                    builder: (context, perfOn, _) {
+                      return _LabActionButton(
+                        buttonKey: const Key('lab_btn_perf'),
+                        label: 'DBG',
+                        accent: perfOn
+                            ? const Color(0xFF38BDF8)
+                            : const Color(0xFF94A3B8),
+                        filled: perfOn,
+                        onPressed: widget.game.toggleDevPerfOverlay,
+                      );
+                    },
+                  ),
+                ],
               ],
             ),
           ],

@@ -1,7 +1,10 @@
 import 'package:flame_test/flame_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galaxy_mutate/domain/combat/enemy_archetype.dart';
+import 'package:galaxy_mutate/domain/combat/hit_event.dart';
+import 'package:galaxy_mutate/domain/synergy/fusion_matrix.dart';
 import 'package:galaxy_mutate/domain/synergy/fusion_models.dart';
+import 'package:galaxy_mutate/domain/weapons/weapon_catalog.dart';
 import 'package:galaxy_mutate/domain/weapons/weapon_id.dart';
 import 'package:galaxy_mutate/engine/aegis_hive_game.dart';
 
@@ -64,6 +67,79 @@ void main() {
         game.upgradeTurret(0);
         expect(game.activateAllEligibleFusions(), equals(1));
         expect(game.activeFusionSlotLinks, hasLength(1));
+      },
+    );
+
+    testWithGame<AegisHiveGame>(
+      'realizes all 10 donated MiniPayloadTypes live in Flame without recursion loops',
+      () => AegisHiveGame(autoStartWaves: false, randomSeed: 19),
+      (game) async {
+        await game.ready();
+
+        final primary = game.spawnEnemy(
+          archetype: EnemyArchetype.stageBoss,
+          x: 225,
+          y: 340,
+          hpMultiplier: 120.0,
+        );
+        game.spawnEnemy(
+          archetype: EnemyArchetype.bruiser,
+          x: 260,
+          y: 340,
+          hpMultiplier: 120.0,
+        );
+        game.spawnEnemy(
+          archetype: EnemyArchetype.swarmer,
+          x: 190,
+          y: 340,
+          hpMultiplier: 120.0,
+        );
+        await game.ready();
+
+        final realizedPayloads = <MiniPayloadType>{};
+        for (final payloadWeapon in WeaponId.values) {
+          final triggerWeapon = payloadWeapon == WeaponId.aeroShotgun
+              ? WeaponId.flamewheel
+              : WeaponId.aeroShotgun;
+          final triggerDef = WeaponCatalog.definitionFor(triggerWeapon);
+
+          game.payloadDispatcher.clearFusions();
+          expect(game.activateFusion(triggerWeapon, payloadWeapon), isTrue);
+
+          final commandsBefore = game.payloadDispatcher.totalActivations;
+          final hit = game.processEnemyHit(
+            primary,
+            DamageRequest(
+              targetEnemyId: primary.enemyId,
+              baseDamage: 40.0,
+              element: triggerDef.element,
+              sourceWeaponId: triggerWeapon,
+              appliedStatusTag: triggerDef.statusTag,
+              statusDurationSeconds: 2.0,
+              recursionDepth: 0,
+              targetX: primary.position.x,
+              targetY: primary.position.y,
+            ),
+          );
+
+          expect(hit.finalDamage.isFinite, isTrue);
+          expect(
+            game.payloadDispatcher.totalActivations,
+            greaterThan(commandsBefore),
+          );
+          realizedPayloads.add(
+            FusionCatalog.profileFor(payloadWeapon).payloadType,
+          );
+          // Step simulation to verify spawned HazardZones, Beams, and Projectiles
+          // update cleanly without recursive amplification or errors.
+          for (var i = 0; i < 4; i++) {
+            game.update(0.05);
+          }
+        }
+
+        expect(realizedPayloads, hasLength(MiniPayloadType.values.length));
+        expect(primary.currentHp, lessThan(primary.maxHp));
+        expect(primary.currentHp.isFinite, isTrue);
       },
     );
   });

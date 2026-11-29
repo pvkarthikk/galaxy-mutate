@@ -5,10 +5,12 @@ import '../../domain/weapons/weapon_id.dart';
 
 /// Shared 100% procedural Canvas art renderer for all 10 turret weapons.
 ///
-/// Used both on the Flame battlefield (`TurretComponent`) and across Flutter HUD,
-/// draft cards, and weapon picker sheets (`WeaponGlyph`) so every weapon has
-/// an unmistakable, cohesive mechanical silhouette.
+/// Uses cached static [Paint] instances so rendering turrets, HUD slots,
+/// pickers, and draft glyphs incurs zero per-frame [Paint] allocations.
 abstract final class WeaponArtRenderer {
+  static final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
+  static final Paint _strokePaint = Paint()..style = PaintingStyle.stroke;
+
   /// Renders weapon [weaponId] centered at `(0, 0)` facing straight up (`-Y`).
   static void drawTurretWeapon(
     Canvas canvas, {
@@ -33,22 +35,18 @@ abstract final class WeaponArtRenderer {
 
     // Armored octagonal turret pedestal.
     final baseOct = _regularOctagon(Offset.zero, radius * 0.86);
-    canvas.drawPath(baseOct, Paint()..color = darkHull);
-    canvas.drawPath(
-      baseOct,
-      Paint()
-        ..color = midSteel
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(1.0, radius * 0.10),
-    );
-    canvas.drawCircle(
-      Offset.zero,
-      radius * 0.62,
-      Paint()
-        ..color = effectiveAccent.withValues(alpha: 0.22)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(0.9, radius * 0.08),
-    );
+    canvas.drawPath(baseOct, _fillPaint..color = darkHull);
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeWidth = math.max(1.0, radius * 0.10)
+      ..color = midSteel;
+    canvas.drawPath(baseOct, _strokePaint);
+
+    _strokePaint
+      ..strokeWidth = math.max(0.9, radius * 0.08)
+      ..color = effectiveAccent.withValues(alpha: 0.22);
+    canvas.drawCircle(Offset.zero, radius * 0.62, _strokePaint);
 
     // Recoil-animated upper weapon carriage.
     canvas.save();
@@ -163,21 +161,21 @@ abstract final class WeaponArtRenderer {
     Color darkHull,
     Color steel,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     // Side rotary drum magazine.
     canvas.drawCircle(
       Offset(-r * 0.44, r * 0.14),
       r * 0.28,
-      fill..color = darkHull,
+      _fillPaint..color = darkHull,
     );
     canvas.drawCircle(
       Offset(-r * 0.44, r * 0.14),
       r * 0.28,
-      stroke..color = accent,
+      _strokePaint..color = accent,
     );
 
     // Wide flared twin-choke barrel shroud.
@@ -187,8 +185,8 @@ abstract final class WeaponArtRenderer {
       ..lineTo(r * 0.56, -r * 0.96)
       ..lineTo(r * 0.36, r * 0.42)
       ..close();
-    canvas.drawPath(shroud, fill..color = const Color(0xFF14274A));
-    canvas.drawPath(shroud, stroke..color = steel);
+    canvas.drawPath(shroud, _fillPaint..color = const Color(0xFF14274A));
+    canvas.drawPath(shroud, _strokePaint..color = steel);
 
     // Twin bore barrels & muzzle chokes.
     for (final side in const <double>[-1.0, 1.0]) {
@@ -202,12 +200,12 @@ abstract final class WeaponArtRenderer {
           ),
           Radius.circular(r * 0.06),
         ),
-        fill..color = steel,
+        _fillPaint..color = steel,
       );
       canvas.drawCircle(
         Offset(bx, -r * 1.04),
         r * 0.13,
-        fill..color = accent.withValues(alpha: 0.95),
+        _fillPaint..color = accent.withValues(alpha: 0.95),
       );
     }
 
@@ -217,7 +215,7 @@ abstract final class WeaponArtRenderer {
       canvas.drawLine(
         Offset(-r * 0.24, y),
         Offset(r * 0.24, y),
-        stroke..color = accent.withValues(alpha: 0.75),
+        _strokePaint..color = accent.withValues(alpha: 0.75),
       );
     }
   }
@@ -230,34 +228,22 @@ abstract final class WeaponArtRenderer {
     Color steel,
     double t,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(0.9, r * 0.08);
 
     // Rear power breech block.
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: Offset(0, r * 0.26),
-          width: r * 0.90,
-          height: r * 0.62,
-        ),
-        Radius.circular(r * 0.12),
+    final breechRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(0, r * 0.26),
+        width: r * 0.90,
+        height: r * 0.62,
       ),
-      fill..color = darkHull,
+      Radius.circular(r * 0.12),
     );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: Offset(0, r * 0.26),
-          width: r * 0.90,
-          height: r * 0.62,
-        ),
-        Radius.circular(r * 0.12),
-      ),
-      stroke..color = accent,
-    );
+    canvas.drawRRect(breechRect, _fillPaint..color = darkHull);
+    canvas.drawRRect(breechRect, _strokePaint..color = accent);
 
     // Glowing plasma channel core between the rails.
     canvas.drawRect(
@@ -266,18 +252,18 @@ abstract final class WeaponArtRenderer {
         width: r * 0.16,
         height: r * 1.48,
       ),
-      fill..color = accent.withValues(alpha: 0.45),
+      _fillPaint..color = accent.withValues(alpha: 0.45),
     );
-    canvas.drawLine(
-      Offset(0, r * 0.12),
-      Offset(0, -r * 1.32),
-      Paint()
-        ..color = const Color(0xFFE0F2FE)
-        ..strokeWidth = math.max(1.0, r * 0.10)
-        ..strokeCap = StrokeCap.round,
-    );
+    _strokePaint
+      ..color = const Color(0xFFE0F2FE)
+      ..strokeWidth = math.max(1.0, r * 0.10)
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(0, r * 0.12), Offset(0, -r * 1.32), _strokePaint);
 
     // Long parallel magnetic accelerator rails.
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeWidth = math.max(0.9, r * 0.08);
     for (final side in const <double>[-1.0, 1.0]) {
       final rail = Path()
         ..moveTo(side * r * 0.16, r * 0.20)
@@ -285,21 +271,24 @@ abstract final class WeaponArtRenderer {
         ..lineTo(side * r * 0.25, -r * 1.40)
         ..lineTo(side * r * 0.12, -r * 1.34)
         ..close();
-      canvas.drawPath(rail, fill..color = steel);
-      canvas.drawPath(rail, stroke..color = accent.withValues(alpha: 0.85));
+      canvas.drawPath(rail, _fillPaint..color = steel);
+      canvas.drawPath(
+        rail,
+        _strokePaint..color = accent.withValues(alpha: 0.85),
+      );
     }
 
     // 3 Sequentially pulsing magnetic capacitor coils.
+    _strokePaint
+      ..strokeWidth = math.max(1.2, r * 0.11)
+      ..strokeCap = StrokeCap.round;
     for (var i = 0; i < 3; i++) {
       final y = -r * 0.22 - i * r * 0.38;
       final pulse = 0.45 + 0.55 * math.max(0.0, math.sin(t * 6.0 - i * 1.1));
       canvas.drawLine(
         Offset(-r * 0.34, y),
         Offset(r * 0.34, y),
-        Paint()
-          ..color = accent.withValues(alpha: pulse)
-          ..strokeWidth = math.max(1.2, r * 0.11)
-          ..strokeCap = StrokeCap.round,
+        _strokePaint..color = accent.withValues(alpha: pulse),
       );
     }
   }
@@ -313,9 +302,9 @@ abstract final class WeaponArtRenderer {
     double t,
     bool isJammed,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     // Rear thermal forge vent.
@@ -328,7 +317,7 @@ abstract final class WeaponArtRenderer {
       0.2,
       math.pi - 0.4,
       true,
-      fill..color = accent.withValues(alpha: 0.55),
+      _fillPaint..color = accent.withValues(alpha: 0.55),
     );
 
     // Curved saw-launcher cradle arms.
@@ -341,8 +330,8 @@ abstract final class WeaponArtRenderer {
         ..lineTo(side * r * 0.40, -r * 0.14)
         ..lineTo(side * r * 0.16, r * 0.18)
         ..close();
-      canvas.drawPath(arm, fill..color = darkHull);
-      canvas.drawPath(arm, stroke..color = steel);
+      canvas.drawPath(arm, _fillPaint..color = darkHull);
+      canvas.drawPath(arm, _strokePaint..color = steel);
     }
 
     // Spinning loaded fiery sawblade in cradle.
@@ -353,17 +342,17 @@ abstract final class WeaponArtRenderer {
     }
     final bladeRadius = r * 0.44;
     final sawPath = _sawbladePath(Offset.zero, bladeRadius, 8);
-    canvas.drawPath(sawPath, fill..color = const Color(0xFFFFB703));
-    canvas.drawPath(sawPath, stroke..color = accent);
+    canvas.drawPath(sawPath, _fillPaint..color = const Color(0xFFFFB703));
+    canvas.drawPath(sawPath, _strokePaint..color = accent);
     canvas.drawCircle(
       Offset.zero,
       bladeRadius * 0.42,
-      fill..color = const Color(0xFF1F2937),
+      _fillPaint..color = const Color(0xFF1F2937),
     );
     canvas.drawCircle(
       Offset.zero,
       bladeRadius * 0.18,
-      fill..color = const Color(0xFFFFF3B0),
+      _fillPaint..color = const Color(0xFFFFF3B0),
     );
     canvas.restore();
   }
@@ -376,9 +365,9 @@ abstract final class WeaponArtRenderer {
     Color steel,
     bool isJammed,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     // Swept missile stabilizer side fins.
@@ -388,8 +377,8 @@ abstract final class WeaponArtRenderer {
       ..lineTo(r * 0.48, -r * 0.34)
       ..lineTo(r * 0.76, r * 0.28)
       ..close();
-    canvas.drawPath(fins, fill..color = const Color(0xFF1A2942));
-    canvas.drawPath(fins, stroke..color = steel);
+    canvas.drawPath(fins, _fillPaint..color = const Color(0xFF1A2942));
+    canvas.drawPath(fins, _strokePaint..color = steel);
 
     // Angled armored quad-cell pod block.
     final podRect = RRect.fromRectAndRadius(
@@ -400,8 +389,8 @@ abstract final class WeaponArtRenderer {
       ),
       Radius.circular(r * 0.18),
     );
-    canvas.drawRRect(podRect, fill..color = darkHull);
-    canvas.drawRRect(podRect, stroke..color = accent);
+    canvas.drawRRect(podRect, _fillPaint..color = darkHull);
+    canvas.drawRRect(podRect, _strokePaint..color = accent);
 
     // 2x2 recessed launch tubes + visible red-orange warhead noses.
     final offsets = <Offset>[
@@ -411,16 +400,20 @@ abstract final class WeaponArtRenderer {
       Offset(r * 0.26, -r * 0.04),
     ];
     for (final cell in offsets) {
-      canvas.drawCircle(cell, r * 0.20, fill..color = const Color(0xFF040812));
+      canvas.drawCircle(
+        cell,
+        r * 0.20,
+        _fillPaint..color = const Color(0xFF040812),
+      );
       canvas.drawCircle(
         cell,
         r * 0.13,
-        fill..color = isJammed ? steel : accent,
+        _fillPaint..color = isJammed ? steel : accent,
       );
       canvas.drawCircle(
         Offset(cell.dx, cell.dy - r * 0.03),
         r * 0.06,
-        fill..color = const Color(0xFFFFE58F),
+        _fillPaint..color = const Color(0xFFFFE58F),
       );
     }
   }
@@ -434,9 +427,9 @@ abstract final class WeaponArtRenderer {
     double t,
     bool isJammed,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     // Stepped copper-blue transformer base.
@@ -449,7 +442,7 @@ abstract final class WeaponArtRenderer {
         ),
         Radius.circular(r * 0.12),
       ),
-      fill..color = const Color(0xFF43291F),
+      _fillPaint..color = const Color(0xFF43291F),
     );
 
     // Central conductive pylon spire.
@@ -459,18 +452,18 @@ abstract final class WeaponArtRenderer {
       ..lineTo(r * 0.10, -r * 0.88)
       ..lineTo(r * 0.26, r * 0.22)
       ..close();
-    canvas.drawPath(spire, fill..color = darkHull);
-    canvas.drawPath(spire, stroke..color = steel);
+    canvas.drawPath(spire, _fillPaint..color = darkHull);
+    canvas.drawPath(spire, _strokePaint..color = steel);
 
     // Twin elliptical induction rings.
+    _strokePaint
+      ..color = accent
+      ..strokeWidth = math.max(1.2, r * 0.11);
     for (final ringY in <double>[-r * 0.22, -r * 0.56]) {
       final w = ringY < -r * 0.4 ? r * 0.92 : r * 1.18;
       canvas.drawOval(
         Rect.fromCenter(center: Offset(0, ringY), width: w, height: r * 0.30),
-        Paint()
-          ..color = accent
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(1.2, r * 0.11),
+        _strokePaint,
       );
     }
 
@@ -479,9 +472,13 @@ abstract final class WeaponArtRenderer {
     canvas.drawCircle(
       crown,
       r * 0.28,
-      fill..color = accent.withValues(alpha: 0.38),
+      _fillPaint..color = accent.withValues(alpha: 0.38),
     );
-    canvas.drawCircle(crown, r * 0.18, fill..color = const Color(0xFFE0F7FF));
+    canvas.drawCircle(
+      crown,
+      r * 0.18,
+      _fillPaint..color = const Color(0xFFE0F7FF),
+    );
 
     // Tiny animated spark whisker.
     if (!isJammed) {
@@ -491,13 +488,10 @@ abstract final class WeaponArtRenderer {
         ..lineTo(crown.dx + dir * r * 0.36, crown.dy - r * 0.18)
         ..lineTo(crown.dx + dir * r * 0.20, crown.dy - r * 0.34)
         ..lineTo(crown.dx + dir * r * 0.48, crown.dy - r * 0.40);
-      canvas.drawPath(
-        arc,
-        Paint()
-          ..color = const Color(0xFFBAE6FD)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(0.9, r * 0.08),
-      );
+      _strokePaint
+        ..color = const Color(0xFFBAE6FD)
+        ..strokeWidth = math.max(0.9, r * 0.08);
+      canvas.drawPath(arc, _strokePaint);
     }
   }
 
@@ -510,9 +504,9 @@ abstract final class WeaponArtRenderer {
     double t,
     bool isJammed,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     // Tall central weather-rod obelisk.
@@ -521,28 +515,25 @@ abstract final class WeaponArtRenderer {
       ..lineTo(r * 0.24, r * 0.36)
       ..lineTo(-r * 0.24, r * 0.36)
       ..close();
-    canvas.drawPath(obelisk, fill..color = darkHull);
-    canvas.drawPath(obelisk, stroke..color = accent);
+    canvas.drawPath(obelisk, _fillPaint..color = darkHull);
+    canvas.drawPath(obelisk, _strokePaint..color = accent);
 
     // Angled side lightning attractor prongs.
+    _strokePaint
+      ..color = steel
+      ..strokeWidth = math.max(1.2, r * 0.11)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     for (final side in const <double>[-1.0, 1.0]) {
       final prong = Path()
         ..moveTo(side * r * 0.20, 0)
         ..lineTo(side * r * 0.68, -r * 0.48)
         ..lineTo(side * r * 0.56, -r * 0.96);
-      canvas.drawPath(
-        prong,
-        Paint()
-          ..color = steel
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(1.2, r * 0.11)
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
+      canvas.drawPath(prong, _strokePaint);
       canvas.drawCircle(
         Offset(side * r * 0.56, -r * 0.96),
         r * 0.10,
-        fill..color = accent,
+        _fillPaint..color = accent,
       );
     }
 
@@ -555,7 +546,7 @@ abstract final class WeaponArtRenderer {
       canvas.drawCircle(
         Offset(nx, ny),
         r * 0.09,
-        fill..color = const Color(0xFFE0F7FF),
+        _fillPaint..color = const Color(0xFFE0F7FF),
       );
     }
 
@@ -563,7 +554,7 @@ abstract final class WeaponArtRenderer {
     canvas.drawCircle(
       Offset(0, -r * 1.28),
       r * 0.15,
-      fill..color = const Color(0xFFFFFFFF),
+      _fillPaint..color = const Color(0xFFFFFFFF),
     );
   }
 
@@ -575,9 +566,9 @@ abstract final class WeaponArtRenderer {
     Color steel,
     double t,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     // Swept refractive stabilizer wings.
@@ -588,8 +579,8 @@ abstract final class WeaponArtRenderer {
         ..lineTo(side * r * 0.46, -r * 0.76)
         ..lineTo(side * r * 0.18, -r * 0.34)
         ..close();
-      canvas.drawPath(wing, fill..color = darkHull);
-      canvas.drawPath(wing, stroke..color = steel);
+      canvas.drawPath(wing, _fillPaint..color = darkHull);
+      canvas.drawPath(wing, _strokePaint..color = steel);
     }
 
     // Central faceted triangular crystal prism.
@@ -599,18 +590,18 @@ abstract final class WeaponArtRenderer {
       ..lineTo(0, r * 0.24)
       ..lineTo(-r * 0.36, -r * 0.34)
       ..close();
-    canvas.drawPath(crystal, fill..color = accent.withValues(alpha: 0.75));
-    canvas.drawPath(crystal, stroke..color = const Color(0xFFFDF2F8));
+    canvas.drawPath(
+      crystal,
+      _fillPaint..color = accent.withValues(alpha: 0.75),
+    );
+    canvas.drawPath(crystal, _strokePaint..color = const Color(0xFFFDF2F8));
 
     // Inner bright facet beam split.
     final pulse = 0.6 + 0.4 * math.sin(t * 5.0);
-    canvas.drawLine(
-      Offset(0, r * 0.16),
-      Offset(0, -r * 1.12),
-      Paint()
-        ..color = Color.fromRGBO(255, 255, 255, pulse)
-        ..strokeWidth = math.max(1.0, r * 0.10),
-    );
+    _strokePaint
+      ..color = Color.fromRGBO(255, 255, 255, pulse)
+      ..strokeWidth = math.max(1.0, r * 0.10);
+    canvas.drawLine(Offset(0, r * 0.16), Offset(0, -r * 1.12), _strokePaint);
   }
 
   static void _drawFocusBeam(
@@ -621,9 +612,9 @@ abstract final class WeaponArtRenderer {
     Color steel,
     double t,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.1, r * 0.10);
 
     // Heavy rear thermal sink block.
@@ -636,7 +627,7 @@ abstract final class WeaponArtRenderer {
         ),
         Radius.circular(r * 0.12),
       ),
-      fill..color = darkHull,
+      _fillPaint..color = darkHull,
     );
 
     // Articulated twin converging focusing caliper arms.
@@ -649,8 +640,11 @@ abstract final class WeaponArtRenderer {
         ..lineTo(side * r * 0.36, -r * 0.46)
         ..lineTo(side * r * 0.16, r * 0.08)
         ..close();
-      canvas.drawPath(caliper, fill..color = steel);
-      canvas.drawPath(caliper, stroke..color = accent.withValues(alpha: 0.7));
+      canvas.drawPath(caliper, _fillPaint..color = steel);
+      canvas.drawPath(
+        caliper,
+        _strokePaint..color = accent.withValues(alpha: 0.7),
+      );
     }
 
     // Converging high-intensity focus lens orb.
@@ -659,21 +653,18 @@ abstract final class WeaponArtRenderer {
     canvas.drawCircle(
       focusPos,
       lensR * 1.35,
-      fill..color = accent.withValues(alpha: 0.42),
+      _fillPaint..color = accent.withValues(alpha: 0.42),
     );
-    canvas.drawCircle(focusPos, lensR, fill..color = accent);
+    canvas.drawCircle(focusPos, lensR, _fillPaint..color = accent);
     canvas.drawCircle(
       focusPos,
       lensR * 0.5,
-      fill..color = const Color(0xFFFFFFFF),
+      _fillPaint..color = const Color(0xFFFFFFFF),
     );
-    canvas.drawLine(
-      focusPos,
-      Offset(0, -r * 1.18),
-      Paint()
-        ..color = const Color(0xFFFFFFFF)
-        ..strokeWidth = math.max(1.0, r * 0.09),
-    );
+    _strokePaint
+      ..color = const Color(0xFFFFFFFF)
+      ..strokeWidth = math.max(1.0, r * 0.09);
+    canvas.drawLine(focusPos, Offset(0, -r * 1.18), _strokePaint);
   }
 
   static void _drawHivePod(
@@ -685,9 +676,9 @@ abstract final class WeaponArtRenderer {
     double t,
     bool isJammed,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     // Hexagonal chitinous carrier pod.
@@ -703,8 +694,8 @@ abstract final class WeaponArtRenderer {
       }
     }
     hex.close();
-    canvas.drawPath(hex, fill..color = darkHull);
-    canvas.drawPath(hex, stroke..color = accent);
+    canvas.drawPath(hex, _fillPaint..color = darkHull);
+    canvas.drawPath(hex, _strokePaint..color = accent);
 
     // Chitin side pincer guards.
     for (final side in const <double>[-1.0, 1.0]) {
@@ -713,7 +704,7 @@ abstract final class WeaponArtRenderer {
         ..lineTo(side * r * 0.64, -r * 1.04)
         ..lineTo(side * r * 0.22, -r * 0.84)
         ..close();
-      canvas.drawPath(claw, fill..color = steel);
+      canvas.drawPath(claw, _fillPaint..color = steel);
     }
 
     // 3 Sequentially pulsing bio-drone honeycomb launch cells.
@@ -729,12 +720,12 @@ abstract final class WeaponArtRenderer {
       canvas.drawCircle(
         cells[i],
         r * 0.18,
-        fill..color = accent.withValues(alpha: pulse * 0.75),
+        _fillPaint..color = accent.withValues(alpha: pulse * 0.75),
       );
       canvas.drawCircle(
         cells[i],
         r * 0.09,
-        fill..color = Color.fromRGBO(167, 243, 208, pulse),
+        _fillPaint..color = Color.fromRGBO(167, 243, 208, pulse),
       );
     }
   }
@@ -748,33 +739,34 @@ abstract final class WeaponArtRenderer {
     double t,
     bool isJammed,
   ) {
-    final fill = Paint()..style = PaintingStyle.fill;
     final spin = isJammed ? 0.5 : t * 2.8;
     final corePos = Offset(0, -r * 0.28);
 
     // Support yoke stanchions.
+    _strokePaint
+      ..color = steel
+      ..strokeWidth = math.max(1.4, r * 0.12)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.miter;
     for (final side in const <double>[-1.0, 1.0]) {
       canvas.drawLine(
         Offset(side * r * 0.46, r * 0.34),
         Offset(side * r * 0.62, -r * 0.28),
-        Paint()
-          ..color = steel
-          ..strokeWidth = math.max(1.4, r * 0.12)
-          ..strokeCap = StrokeCap.round,
+        _strokePaint,
       );
     }
 
     // Dual counter-rotating gyroscopic containment rings.
+    _strokePaint
+      ..strokeCap = StrokeCap.butt
+      ..strokeWidth = math.max(1.1, r * 0.10);
     for (final dir in const <double>[1.0, -1.0]) {
       canvas.save();
       canvas.translate(corePos.dx, corePos.dy);
       canvas.rotate(spin * dir + (dir > 0 ? 0.45 : -0.45));
       canvas.drawOval(
         Rect.fromCenter(center: Offset.zero, width: r * 1.44, height: r * 0.58),
-        Paint()
-          ..color = dir > 0 ? accent : const Color(0xFFDDD6FE)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(1.1, r * 0.10),
+        _strokePaint..color = dir > 0 ? accent : const Color(0xFFDDD6FE),
       );
       canvas.restore();
     }
@@ -783,18 +775,18 @@ abstract final class WeaponArtRenderer {
     canvas.drawCircle(
       corePos,
       r * 0.36,
-      fill..color = accent.withValues(alpha: 0.45),
+      _fillPaint..color = accent.withValues(alpha: 0.45),
     );
-    canvas.drawCircle(corePos, r * 0.25, fill..color = const Color(0xFF04020C));
     canvas.drawCircle(
       corePos,
       r * 0.25,
-      Paint()
-        ..color = const Color(0xFFE9D5FF)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(0.9, r * 0.08),
+      _fillPaint..color = const Color(0xFF04020C),
     );
-    canvas.drawCircle(corePos, r * 0.06, fill..color = darkHull);
+    _strokePaint
+      ..color = const Color(0xFFE9D5FF)
+      ..strokeWidth = math.max(0.9, r * 0.08);
+    canvas.drawCircle(corePos, r * 0.25, _strokePaint);
+    canvas.drawCircle(corePos, r * 0.06, _fillPaint..color = darkHull);
   }
 
   static void _drawMuzzleFlash(
@@ -810,7 +802,7 @@ abstract final class WeaponArtRenderer {
     canvas.drawCircle(
       Offset(0, flashY),
       flashR,
-      Paint()..color = accent.withValues(alpha: alpha * 0.45),
+      _fillPaint..color = accent.withValues(alpha: alpha * 0.45),
     );
 
     final star = Path()
@@ -825,15 +817,16 @@ abstract final class WeaponArtRenderer {
       ..close();
     canvas.drawPath(
       star,
-      Paint()..color = Color.fromRGBO(255, 255, 255, alpha * 0.92),
+      _fillPaint..color = Color.fromRGBO(255, 255, 255, alpha * 0.92),
     );
   }
 
   static void _drawJamStatic(Canvas canvas, double r, double t) {
     final jitter = ((t * 16).floor() % 2 == 0) ? r * 0.12 : -r * 0.12;
-    final staticPaint = Paint()
+    _strokePaint
       ..color = const Color(0xFF7DD3FC)
-      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
       ..strokeWidth = math.max(1.0, r * 0.09);
 
     final arc = Path()
@@ -841,7 +834,7 @@ abstract final class WeaponArtRenderer {
       ..lineTo(-r * 0.15, -r * 0.05 - jitter)
       ..lineTo(r * 0.18, -r * 0.42 + jitter)
       ..lineTo(r * 0.55, -r * 0.10 - jitter);
-    canvas.drawPath(arc, staticPaint);
+    canvas.drawPath(arc, _strokePaint);
   }
 
   static Path _regularOctagon(Offset center, double radius) {

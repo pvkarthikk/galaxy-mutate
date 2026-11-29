@@ -3,6 +3,36 @@ import 'hive_config.dart';
 import 'mutations.dart';
 import 'telemetry_tracker.dart';
 
+/// Immutable snapshot measuring how active Hive mutations impacted combat damage.
+class MutationEffectivenessMetrics {
+  /// Creates a [MutationEffectivenessMetrics].
+  const MutationEffectivenessMetrics({
+    required this.adaptationCount,
+    required this.resistedHits,
+    required this.weaknessHits,
+    required this.damageMitigated,
+    required this.weaknessBonusDamage,
+  });
+
+  /// Total Axis-1 and Axis-2 mutations triggered this run.
+  final int adaptationCount;
+
+  /// Number of player hits attenuated by active resistances.
+  final int resistedHits;
+
+  /// Number of player hits amplified by exploiting mutation weaknesses.
+  final int weaknessHits;
+
+  /// Cumulative raw damage blocked by Hive elemental resistances.
+  final double damageMitigated;
+
+  /// Cumulative bonus damage dealt via counter-weakness hits.
+  final double weaknessBonusDamage;
+
+  /// Net damage swing (`damageMitigated - weaknessBonusDamage`).
+  double get netMitigatedDamage => damageMitigated - weaknessBonusDamage;
+}
+
 /// Live HUD model reporting Hive scan progress and active mutations.
 class HiveScanState {
   /// Creates a [HiveScanState].
@@ -46,11 +76,29 @@ class HiveEvolutionEngine {
     _scanState = _buildScanState(waveNumber: 1, projected: null);
   }
 
+  /// Minimum cumulative player damage required before Axis-1 adaptation fires.
+  static const double minDamageForAdaptation = 120.0;
+
+  /// Minimum elemental share required for a candidate element to trigger Axis-1.
+  static const double minDominantShareForAdaptation = 0.25;
+
+  /// Minimum enemy kills required before Axis-2 behavioral adaptation activates.
+  static const int minKillsForBehavioralAdaptation = 5;
+
+  /// Lower bound preventing stacked resistances from invalidating builds.
+  static const double minResistedDamageMultiplier = 0.25;
+
   /// Active [HiveConfig].
   HiveConfig config;
   final List<DamageMutationId> _activeDamageMutations = <DamageMutationId>[];
   BehavioralMutationId? _activeBehavioralMutation;
   late HiveScanState _scanState;
+  int _lastDamageMutationWave = 0;
+  int _adaptationCount = 0;
+  int _resistedHits = 0;
+  int _weaknessHits = 0;
+  double _damageMitigated = 0.0;
+  double _weaknessBonusDamage = 0.0;
 
   /// Unmodifiable FIFO-ordered list of active Axis-1 Damage Mutations.
   List<DamageMutationId> get activeDamageMutations =>
@@ -62,6 +110,29 @@ class HiveEvolutionEngine {
 
   /// Current [HiveScanState] for HUD display.
   HiveScanState get scanState => _scanState;
+
+  /// Live metrics tracking resistance mitigation vs counter-weakness bonus.
+  MutationEffectivenessMetrics get effectivenessMetrics =>
+      MutationEffectivenessMetrics(
+        adaptationCount: _adaptationCount,
+        resistedHits: _resistedHits,
+        weaknessHits: _weaknessHits,
+        damageMitigated: _damageMitigated,
+        weaknessBonusDamage: _weaknessBonusDamage,
+      );
+
+  /// Concise single-line diagnostic summary of active Hive adaptation metrics.
+  String debugSummary() {
+    final dmgNames = _activeDamageMutations
+        .map((id) => MutationCatalog.damageSpec(id).displayName)
+        .join(', ');
+    final behName = _activeBehavioralMutation == null
+        ? 'none'
+        : MutationCatalog.behavioralSpec(_activeBehavioralMutation!)
+              .displayName;
+    return 'Adaptations=$_adaptationCount [Dmg: ${dmgNames.isEmpty ? "none" : dmgNames} | '
+        'Beh: $behName] Mitigated=${_damageMitigated.round()} Bonus=${_weaknessBonusDamage.round()}';
+  }
 
   /// Combined enemy movement speed multiplier from active mutation trade-offs.
   double get enemySpeedMultiplier {
@@ -91,7 +162,7 @@ class HiveEvolutionEngine {
   }
 
   /// Evaluates telemetry at the start of [waveNumber] and triggers any due
-  /// Damage or Behavioral mutations.
+  /// Damage or Behavioral mutations once adaptation thresholds are met.
   HiveScanState onWaveStarted(int waveNumber, TelemetryTracker telemetry) {
     if (!config.isEnabled) {
       _scanState = _buildScanState(waveNumber: waveNumber, projected: null);
@@ -102,22 +173,31 @@ class HiveEvolutionEngine {
         .map((id) => MutationCatalog.damageSpec(id).resistsElement)
         .toSet();
 
+    final cooldownElapsed =
+        (waveNumber - _lastDamageMutationWave) >= config.triggerIntervalWaves;
     if (config.maxDamageMutations > 0 &&
         waveNumber >= config.triggerIntervalWaves &&
-        waveNumber % config.triggerIntervalWaves == 0) {
+        waveNumber % config.triggerIntervalWaves == 0 &&
+        cooldownElapsed &&
+        telemetry.totalDamage >= minDamageForAdaptation) {
       final candidateElement =
           telemetry.dominantElement(exclude: resistedElements) ??
           telemetry.dominantElement();
-      if (candidateElement != null) {
+      if (candidateElement != null &&
+          telemetry.elementDamageShare(candidateElement) >=
+              minDominantShareForAdaptation) {
         final spec = MutationCatalog.damageMutationForElement(candidateElement);
+        _lastDamageMutationWave = waveNumber;
         applyDamageMutation(spec.id);
       }
     }
 
     if (waveNumber >= 8 &&
         config.behavioralMutationEnabled &&
-        _activeBehavioralMutation == null) {
+        _activeBehavioralMutation == null &&
+        telemetry.totalKills >= minKillsForBehavioralAdaptation) {
       _activeBehavioralMutation = _selectBehavioralMutation(telemetry);
+      _adaptationCount++;
     }
 
     final updatedResisted = _activeDamageMutations
@@ -149,7 +229,29 @@ class HiveEvolutionEngine {
         mult *= (1.0 + config.weaknessBonusPercent);
       }
     }
-    return mult.clamp(0.15, 3.0);
+    return mult.clamp(minResistedDamageMultiplier, 2.5);
+  }
+
+  /// Records pre- and post-mutation damage on a single resolved hit.
+  void recordDamageOutcome({
+    required ElementType element,
+    required double preMutationDamage,
+    required double postMutationDamage,
+  }) {
+    if (_activeDamageMutations.isEmpty ||
+        !preMutationDamage.isFinite ||
+        !postMutationDamage.isFinite ||
+        preMutationDamage <= 0) {
+      return;
+    }
+    final delta = postMutationDamage - preMutationDamage;
+    if (delta < -1e-6) {
+      _resistedHits++;
+      _damageMitigated += -delta;
+    } else if (delta > 1e-6 && isWeaknessElement(element)) {
+      _weaknessHits++;
+      _weaknessBonusDamage += delta;
+    }
   }
 
   /// Whether [element] exploits the weakness of any active Damage Mutation.
@@ -174,6 +276,7 @@ class HiveEvolutionEngine {
       _activeDamageMutations.removeAt(0);
     }
     _activeDamageMutations.add(id);
+    _adaptationCount++;
     _scanState = _buildScanState(
       waveNumber: _scanState.nextMutationWave,
       projected: _scanState.projectedDamageMutation,
@@ -210,10 +313,16 @@ class HiveEvolutionEngine {
     reset();
   }
 
-  /// Clears active mutations and resets scan state back to Wave 1.
+  /// Clears active mutations, metrics, and resets scan state back to Wave 1.
   void reset() {
     _activeDamageMutations.clear();
     _activeBehavioralMutation = null;
+    _lastDamageMutationWave = 0;
+    _adaptationCount = 0;
+    _resistedHits = 0;
+    _weaknessHits = 0;
+    _damageMitigated = 0.0;
+    _weaknessBonusDamage = 0.0;
     _scanState = _buildScanState(waveNumber: 1, projected: null);
   }
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
 import '../domain/progression/combo_codex.dart';
+import '../domain/progression/daily_challenge.dart';
 import '../domain/progression/meta_upgrades.dart';
 import '../domain/progression/player_profile.dart';
 import '../domain/progression/stage_catalog.dart';
@@ -11,6 +12,7 @@ import '../engine/aegis_hive_game.dart';
 import 'combat_screen.dart';
 import 'combo_codex_screen.dart';
 import 'hive_config_screen.dart';
+import 'stats_dashboard_screen.dart';
 
 /// Screen 1: Command Hub coordinating stage selection, hangar upgrades,
 /// Hive config, 10×10 Combo Codex, and ephemeral God Mode entry.
@@ -53,6 +55,12 @@ class CommandHubScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(14.0),
                 children: [
                   _HubHeader(profile: profile, isGodMode: isGodMode),
+                  if (sessionController.lastStorageError != null) ...[
+                    const SizedBox(height: 8.0),
+                    _StorageWarningCard(
+                      onDismiss: sessionController.clearStorageError,
+                    ),
+                  ],
                   const SizedBox(height: 12.0),
                   _StageSelectorCard(
                     profile: profile,
@@ -138,6 +146,64 @@ class CommandHubScreen extends StatelessWidget {
                       );
                     },
                   ),
+                  const SizedBox(height: 8.0),
+                  Builder(
+                    builder: (context) {
+                      final daily = DailyChallengeCatalog.forDate(
+                        DateTime.now(),
+                      );
+                      final clearedToday = profile.analytics.completedDailyDates
+                          .contains(daily.dateKey);
+                      return _HubNavCard(
+                        cardKey: const Key('hub_daily_challenge_btn'),
+                        icon: Icons.today_rounded,
+                        title: clearedToday
+                            ? 'DAILY CHALLENGE • CLEARED'
+                            : 'DAILY CHALLENGE',
+                        subtitle:
+                            '${daily.title} • Stage ${daily.stageNumber} • Seed #${daily.seed}',
+                        accent: clearedToday
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFFA78BFA),
+                        onTap: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => CombatScreen(
+                                sessionController: sessionController,
+                                dailyChallenge: daily,
+                                gameFactory: combatGameFactory,
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8.0),
+                  Builder(
+                    builder: (context) {
+                      final fav = profile.analytics.favoriteWeapon;
+                      final favLabel = fav == null
+                          ? 'None yet'
+                          : WeaponCatalog.definitionFor(fav).displayName;
+                      return _HubNavCard(
+                        cardKey: const Key('hub_stats_btn'),
+                        icon: Icons.analytics_rounded,
+                        title: 'COMMAND STATS & HISTORY',
+                        subtitle:
+                            '${profile.totalRunsPlayed} runs • ${profile.analytics.totalEnemiesDefeated} kills • Top: $favLabel',
+                        accent: const Color(0xFF38BDF8),
+                        onTap: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  StatsDashboardScreen(profile: profile),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
                   const SizedBox(height: 12.0),
                   Material(
                     color: isGodMode
@@ -162,7 +228,10 @@ class CommandHubScreen extends StatelessWidget {
                           SwitchListTile.adaptive(
                             key: const Key('hub_god_mode_switch'),
                             contentPadding: EdgeInsets.zero,
-                            title: Row(
+                            title: Wrap(
+                              spacing: 6.0,
+                              runSpacing: 2.0,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 const Text(
                                   'GOD MODE (COMBO LAB)',
@@ -172,8 +241,7 @@ class CommandHubScreen extends StatelessWidget {
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
-                                if (isGodMode) ...[
-                                  const SizedBox(width: 6.0),
+                                if (isGodMode)
                                   const Text(
                                     '[LAB*]',
                                     style: TextStyle(
@@ -182,7 +250,6 @@ class CommandHubScreen extends StatelessWidget {
                                       fontWeight: FontWeight.w900,
                                     ),
                                   ),
-                                ],
                               ],
                             ),
                             subtitle: const Text(
@@ -499,12 +566,16 @@ class _StageSelectorCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                'UNLOCKED: ${profile.highestStageUnlocked} / ${StageCatalog.totalStages}',
-                style: const TextStyle(
-                  color: Color(0xFF94A3B8),
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
+              const SizedBox(width: 6.0),
+              Flexible(
+                child: Text(
+                  'UNLOCKED: ${profile.highestStageUnlocked} / ${StageCatalog.totalStages}',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: Color(0xFF94A3B8),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
@@ -578,16 +649,18 @@ class _StageSelectorCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10.0),
-          Row(
+          Wrap(
+            spacing: 8.0,
+            runSpacing: 2.0,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  selectedStage.name,
-                  style: const TextStyle(
-                    color: Color(0xFFE6F1FF),
-                    fontSize: 15.0,
-                    fontWeight: FontWeight.w800,
-                  ),
+              Text(
+                selectedStage.name,
+                style: const TextStyle(
+                  color: Color(0xFFE6F1FF),
+                  fontSize: 15.0,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               Text(
@@ -876,6 +949,55 @@ class _WeaponUnlockTile extends StatelessWidget {
                   '${MetaProgressionCatalog.weaponUnlockBlueprintCost} BP',
                 ),
               ),
+      ),
+    );
+  }
+}
+
+class _StorageWarningCard extends StatelessWidget {
+  const _StorageWarningCard({required this.onDismiss});
+
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('hub_storage_warning'),
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+      decoration: BoxDecoration(
+        color: const Color(0xFF231B0B),
+        borderRadius: BorderRadius.circular(10.0),
+        border: Border.all(color: const Color(0xAAFFD166), width: 1.1),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 18.0,
+            color: Color(0xFFFFD166),
+          ),
+          const SizedBox(width: 8.0),
+          const Expanded(
+            child: Text(
+              'Offline storage unavailable — changes remain in memory this session.',
+              style: TextStyle(
+                color: Color(0xFFFDE68A),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss storage notice',
+            visualDensity: VisualDensity.compact,
+            onPressed: onDismiss,
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 16.0,
+              color: Color(0xFFFFD166),
+            ),
+          ),
+        ],
       ),
     );
   }
