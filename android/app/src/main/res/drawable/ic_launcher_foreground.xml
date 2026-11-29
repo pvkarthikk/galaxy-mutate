@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer Aegis hex crest -->
+    <path
+        android:fillColor="#10254D"
+        android:pathData="M54,24 L79,38.5 L79,67.5 L54,82 L29,67.5 L29,38.5 Z"
+        android:strokeWidth="2.8"
+        android:strokeColor="#38BDF8" />
+    <!-- Fortress dome energy arc -->
+    <path
+        android:pathData="M34,63 Q54,48 74,63"
+        android:strokeWidth="2.6"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round" />
+    <!-- Central Guardian core diamond -->
+    <path
+        android:fillColor="#FFD166"
+        android:pathData="M54,37 L62,48 L54,59 L46,48 Z" />
+    <!-- Turret side nodes -->
+    <path
+        android:fillColor="#FB7185"
+        android:pathData="M38,47 A2.6,2.6 0 1,1 37.99,47 Z" />
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M70,47 A2.6,2.6 0 1,1 69.99,47 Z" />
+</vector>
