@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flame/game.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
@@ -186,39 +185,30 @@ class _CombatScreenState extends State<CombatScreen>
       },
       child: Scaffold(
         backgroundColor: AegisHiveGame.spaceBackgroundColor,
-        body: GameWidget<AegisHiveGame>.controlled(
-          key: _widgetKey,
-          gameFactory: () => _game,
-          overlayBuilderMap:
-              <String, Widget Function(BuildContext, AegisHiveGame)>{
-                'hud': (hudContext, game) => CombatHudOverlay(
-                  game: game,
-                  onOpenCodex: () {
-                    Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ComboCodexScreen(
-                          discoveredFusions: widget
-                              .sessionController
-                              .profile
-                              .discoveredFusions,
-                          isGodMode: widget.sessionController.isGodMode,
-                        ),
-                      ),
-                    );
-                  },
-                  onToggleGodMode: _toggleGodModeInsideCombat,
-                  onToggleFloatingCallouts: () {
-                    game.toggleFloatingCallouts();
-                    unawaited(
-                      widget.sessionController.setShowFloatingCallouts(
-                        game.floatingCalloutsEnabled.value,
-                      ),
-                    );
-                  },
-                  onExitToHub: () => Navigator.of(context).pop(),
+        body: CombatArenaScaffold(
+          game: _game,
+          gameWidgetKey: _widgetKey,
+          onOpenCodex: () {
+            Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => ComboCodexScreen(
+                  discoveredFusions:
+                      widget.sessionController.profile.discoveredFusions,
+                  isGodMode: widget.sessionController.isGodMode,
                 ),
-              },
-          initialActiveOverlays: const <String>['hud'],
+              ),
+            );
+          },
+          onToggleGodMode: _toggleGodModeInsideCombat,
+          onToggleFloatingCallouts: () {
+            _game.toggleFloatingCallouts();
+            unawaited(
+              widget.sessionController.setShowFloatingCallouts(
+                _game.floatingCalloutsEnabled.value,
+              ),
+            );
+          },
+          onExitToHub: () => Navigator.of(context).pop(),
         ),
       ),
     );

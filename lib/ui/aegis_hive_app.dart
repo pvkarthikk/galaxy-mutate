@@ -1,4 +1,3 @@
-import 'package:flame/game.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
@@ -42,17 +41,36 @@ class AegisHiveApp extends StatelessWidget {
               sessionController: session,
               combatGameFactory: gameFactory,
             )
-          : Scaffold(
-              backgroundColor: AegisHiveGame.spaceBackgroundColor,
-              body: GameWidget<AegisHiveGame>.controlled(
-                gameFactory: gameFactory ?? _defaultShowcaseGame,
-                overlayBuilderMap:
-                    <String, Widget Function(BuildContext, AegisHiveGame)>{
-                      'hud': (context, game) => CombatHudOverlay(game: game),
-                    },
-                initialActiveOverlays: const <String>['hud'],
-              ),
+          : _ShowcaseCombatScreen(
+              gameFactory: gameFactory ?? _defaultShowcaseGame,
             ),
+    );
+  }
+}
+
+class _ShowcaseCombatScreen extends StatefulWidget {
+  const _ShowcaseCombatScreen({required this.gameFactory});
+
+  final AegisHiveGame Function() gameFactory;
+
+  @override
+  State<_ShowcaseCombatScreen> createState() => _ShowcaseCombatScreenState();
+}
+
+class _ShowcaseCombatScreenState extends State<_ShowcaseCombatScreen> {
+  late final AegisHiveGame _game;
+
+  @override
+  void initState() {
+    super.initState();
+    _game = widget.gameFactory();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AegisHiveGame.spaceBackgroundColor,
+      body: CombatArenaScaffold(game: _game),
     );
   }
 }

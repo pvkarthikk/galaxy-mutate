@@ -12,6 +12,7 @@ class BeamPolylineVfxComponent extends PositionComponent {
     required this.color,
     this.strokeWidth = 3.0,
     this.durationSeconds = 0.16,
+    this.jagged = false,
   }) : super(position: Vector2.zero(), priority: 24);
 
   /// World-space vertices defining the beam path.
@@ -26,6 +27,9 @@ class BeamPolylineVfxComponent extends PositionComponent {
   /// Total lifetime before automatic removal.
   final double durationSeconds;
 
+  /// Whether segments subdivide into crackling electric lightning jitter.
+  final bool jagged;
+
   double _age = 0.0;
 
   final Paint _glowPaint = Paint()
@@ -34,10 +38,17 @@ class BeamPolylineVfxComponent extends PositionComponent {
     ..strokeJoin = StrokeJoin.round
     ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
 
+  final Paint _midPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+
   final Paint _corePaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round;
+
+  final Paint _flarePaint = Paint()..style = PaintingStyle.fill;
 
   @override
   void update(double dt) {
@@ -55,24 +66,77 @@ class BeamPolylineVfxComponent extends PositionComponent {
     }
 
     final alpha = (1.0 - _age / durationSeconds).clamp(0.0, 1.0);
-    final path = Path()..moveTo(points.first.x, points.first.y);
-    for (var i = 1; i < points.length; i++) {
-      path.lineTo(points[i].x, points[i].y);
-    }
+    final path = jagged ? _buildJaggedPath() : _buildSmoothPath();
 
     _glowPaint
       ..color = color.withValues(alpha: alpha * 0.55)
-      ..strokeWidth = strokeWidth * 2.4;
+      ..strokeWidth = strokeWidth * 2.6;
+    _midPaint
+      ..color = color.withValues(alpha: alpha * 0.90)
+      ..strokeWidth = strokeWidth * 1.15;
     _corePaint
       ..color = Color.lerp(
         color,
         const Color(0xFFFFFFFF),
-        0.45,
+        0.72,
       )!.withValues(alpha: alpha)
-      ..strokeWidth = strokeWidth;
+      ..strokeWidth = math.max(1.0, strokeWidth * 0.55);
 
     canvas.drawPath(path, _glowPaint);
+    canvas.drawPath(path, _midPaint);
     canvas.drawPath(path, _corePaint);
+
+    // Impact flare nodes at intermediate/end strike vertices.
+    final endPt = Offset(points.last.x, points.last.y);
+    canvas.drawCircle(
+      endPt,
+      strokeWidth * 1.4,
+      _flarePaint..color = color.withValues(alpha: alpha * 0.45),
+    );
+    canvas.drawCircle(
+      endPt,
+      strokeWidth * 0.75,
+      _flarePaint..color = Color.fromRGBO(255, 255, 255, alpha * 0.9),
+    );
+  }
+
+  Path _buildSmoothPath() {
+    final path = Path()..moveTo(points.first.x, points.first.y);
+    for (var i = 1; i < points.length; i++) {
+      path.lineTo(points[i].x, points[i].y);
+    }
+    return path;
+  }
+
+  Path _buildJaggedPath() {
+    final path = Path()..moveTo(points.first.x, points.first.y);
+    final frameSeed = (_age * 26.0).floor();
+    for (var i = 1; i < points.length; i++) {
+      final a = points[i - 1];
+      final b = points[i];
+      final dx = b.x - a.x;
+      final dy = b.y - a.y;
+      final dist = math.sqrt(dx * dx + dy * dy);
+      if (dist <= 10.0) {
+        path.lineTo(b.x, b.y);
+        continue;
+      }
+      final perpX = -dy / dist;
+      final perpY = dx / dist;
+      final steps = math.min(18, math.max(2, (dist / 14.0).round()));
+      final amp = math.min(9.0, 3.0 + strokeWidth * 1.2);
+      for (var s = 1; s < steps; s++) {
+        final t = s / steps;
+        final hash = math.sin((i * 31.7 + s * 17.3 + frameSeed * 13.1) * 1.618);
+        final offset = hash * amp;
+        path.lineTo(
+          a.x + dx * t + perpX * offset,
+          a.y + dy * t + perpY * offset,
+        );
+      }
+      path.lineTo(b.x, b.y);
+    }
+    return path;
   }
 }
 

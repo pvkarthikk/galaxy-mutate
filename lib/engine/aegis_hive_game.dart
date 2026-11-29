@@ -734,6 +734,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
               color: elementColor,
               strokeWidth: 2.4,
               durationSeconds: 0.16,
+              jagged: true,
             ),
           );
           jumpTarget.applyHit(
@@ -759,6 +760,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
             color: elementColor,
             strokeWidth: 3.0,
             durationSeconds: 0.18,
+            jagged: true,
           ),
         );
         world.add(

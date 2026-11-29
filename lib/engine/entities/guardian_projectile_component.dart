@@ -52,11 +52,8 @@ class GuardianProjectileComponent extends PositionComponent
   /// Collision radius in logical units.
   final double hitRadius;
 
-  final Paint _glowPaint = Paint()
-    ..color = const Color(0x8838BDF8)
-    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-
-  final Paint _corePaint = Paint()..color = const Color(0xFFE0F7FF);
+  final Paint _glowPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _corePaint = Paint()..color = const Color(0xFFFFFFFF);
 
   @override
   void update(double dt) {
@@ -111,16 +108,24 @@ class GuardianProjectileComponent extends PositionComponent
 
   @override
   void render(Canvas canvas) {
-    final glowRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, size.x, size.y),
-      const Radius.circular(3.0),
-    );
-    canvas.drawRRect(glowRect, _glowPaint);
+    final accent = AegisHiveGame.colorForElement(element);
+    final cx = size.x / 2;
 
-    final coreRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(1.5, 2.0, size.x - 3.0, size.y - 4.0),
-      const Radius.circular(2.0),
-    );
-    canvas.drawRRect(coreRect, _corePaint);
+    // Tapered glowing elemental plasma lance.
+    final outer = Path()
+      ..moveTo(cx, 0.0)
+      ..lineTo(cx + 3.4, size.y * 0.48)
+      ..lineTo(cx, size.y)
+      ..lineTo(cx - 3.4, size.y * 0.48)
+      ..close();
+    canvas.drawPath(outer, _glowPaint..color = accent.withValues(alpha: 0.55));
+
+    final inner = Path()
+      ..moveTo(cx, 1.5)
+      ..lineTo(cx + 1.6, size.y * 0.46)
+      ..lineTo(cx, size.y * 0.88)
+      ..lineTo(cx - 1.6, size.y * 0.46)
+      ..close();
+    canvas.drawPath(inner, _corePaint);
   }
 }

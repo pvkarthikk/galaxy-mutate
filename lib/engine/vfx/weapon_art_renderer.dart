@@ -1,0 +1,887 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+import '../../domain/weapons/weapon_id.dart';
+
+/// Shared 100% procedural Canvas art renderer for all 10 turret weapons.
+///
+/// Used both on the Flame battlefield (`TurretComponent`) and across Flutter HUD,
+/// draft cards, and weapon picker sheets (`WeaponGlyph`) so every weapon has
+/// an unmistakable, cohesive mechanical silhouette.
+abstract final class WeaponArtRenderer {
+  /// Renders weapon [weaponId] centered at `(0, 0)` facing straight up (`-Y`).
+  static void drawTurretWeapon(
+    Canvas canvas, {
+    required WeaponId weaponId,
+    required Color accentColor,
+    required double radius,
+    double timeSeconds = 0.0,
+    double recoilOffset = 0.0,
+    double muzzleFlash = 0.0,
+    bool isJammed = false,
+  }) {
+    final effectiveAccent = isJammed ? const Color(0xFF64748B) : accentColor;
+    final darkHull = isJammed
+        ? const Color(0xFF1E293B)
+        : const Color(0xFF0B162C);
+    final midSteel = isJammed
+        ? const Color(0xFF475569)
+        : const Color(0xFF284673);
+    final lightSteel = isJammed
+        ? const Color(0xFF64748B)
+        : const Color(0xFF94B8E8);
+
+    // Armored octagonal turret pedestal.
+    final baseOct = _regularOctagon(Offset.zero, radius * 0.86);
+    canvas.drawPath(baseOct, Paint()..color = darkHull);
+    canvas.drawPath(
+      baseOct,
+      Paint()
+        ..color = midSteel
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.0, radius * 0.10),
+    );
+    canvas.drawCircle(
+      Offset.zero,
+      radius * 0.62,
+      Paint()
+        ..color = effectiveAccent.withValues(alpha: 0.22)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(0.9, radius * 0.08),
+    );
+
+    // Recoil-animated upper weapon carriage.
+    canvas.save();
+    canvas.translate(0.0, recoilOffset);
+
+    switch (weaponId) {
+      case WeaponId.aeroShotgun:
+        _drawAeroShotgun(canvas, radius, effectiveAccent, darkHull, lightSteel);
+      case WeaponId.hyperRailgun:
+        _drawHyperRailgun(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+        );
+      case WeaponId.flamewheel:
+        _drawFlamewheel(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+          isJammed,
+        );
+      case WeaponId.skyBarrage:
+        _drawSkyBarrage(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          isJammed,
+        );
+      case WeaponId.teslaCoil:
+        _drawTeslaCoil(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+          isJammed,
+        );
+      case WeaponId.stormSpire:
+        _drawStormSpire(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+          isJammed,
+        );
+      case WeaponId.prismLaser:
+        _drawPrismLaser(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+        );
+      case WeaponId.focusBeam:
+        _drawFocusBeam(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+        );
+      case WeaponId.hivePod:
+        _drawHivePod(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+          isJammed,
+        );
+      case WeaponId.gravityVortex:
+        _drawGravityVortex(
+          canvas,
+          radius,
+          effectiveAccent,
+          darkHull,
+          lightSteel,
+          timeSeconds,
+          isJammed,
+        );
+    }
+
+    if (muzzleFlash > 0.01 && !isJammed) {
+      _drawMuzzleFlash(canvas, radius, effectiveAccent, muzzleFlash);
+    }
+
+    canvas.restore();
+
+    if (isJammed) {
+      _drawJamStatic(canvas, radius, timeSeconds);
+    }
+  }
+
+  static void _drawAeroShotgun(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    // Side rotary drum magazine.
+    canvas.drawCircle(
+      Offset(-r * 0.44, r * 0.14),
+      r * 0.28,
+      fill..color = darkHull,
+    );
+    canvas.drawCircle(
+      Offset(-r * 0.44, r * 0.14),
+      r * 0.28,
+      stroke..color = accent,
+    );
+
+    // Wide flared twin-choke barrel shroud.
+    final shroud = Path()
+      ..moveTo(-r * 0.36, r * 0.42)
+      ..lineTo(-r * 0.56, -r * 0.96)
+      ..lineTo(r * 0.56, -r * 0.96)
+      ..lineTo(r * 0.36, r * 0.42)
+      ..close();
+    canvas.drawPath(shroud, fill..color = const Color(0xFF14274A));
+    canvas.drawPath(shroud, stroke..color = steel);
+
+    // Twin bore barrels & muzzle chokes.
+    for (final side in const <double>[-1.0, 1.0]) {
+      final bx = side * r * 0.24;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(bx, -r * 0.48),
+            width: r * 0.28,
+            height: r * 1.18,
+          ),
+          Radius.circular(r * 0.06),
+        ),
+        fill..color = steel,
+      );
+      canvas.drawCircle(
+        Offset(bx, -r * 1.04),
+        r * 0.13,
+        fill..color = accent.withValues(alpha: 0.95),
+      );
+    }
+
+    // Receiver cooling slats.
+    for (var i = 0; i < 3; i++) {
+      final y = -r * 0.18 + i * r * 0.20;
+      canvas.drawLine(
+        Offset(-r * 0.24, y),
+        Offset(r * 0.24, y),
+        stroke..color = accent.withValues(alpha: 0.75),
+      );
+    }
+  }
+
+  static void _drawHyperRailgun(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(0.9, r * 0.08);
+
+    // Rear power breech block.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(0, r * 0.26),
+          width: r * 0.90,
+          height: r * 0.62,
+        ),
+        Radius.circular(r * 0.12),
+      ),
+      fill..color = darkHull,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(0, r * 0.26),
+          width: r * 0.90,
+          height: r * 0.62,
+        ),
+        Radius.circular(r * 0.12),
+      ),
+      stroke..color = accent,
+    );
+
+    // Glowing plasma channel core between the rails.
+    canvas.drawRect(
+      Rect.fromCenter(
+        center: Offset(0, -r * 0.56),
+        width: r * 0.16,
+        height: r * 1.48,
+      ),
+      fill..color = accent.withValues(alpha: 0.45),
+    );
+    canvas.drawLine(
+      Offset(0, r * 0.12),
+      Offset(0, -r * 1.32),
+      Paint()
+        ..color = const Color(0xFFE0F2FE)
+        ..strokeWidth = math.max(1.0, r * 0.10)
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Long parallel magnetic accelerator rails.
+    for (final side in const <double>[-1.0, 1.0]) {
+      final rail = Path()
+        ..moveTo(side * r * 0.16, r * 0.20)
+        ..lineTo(side * r * 0.34, r * 0.20)
+        ..lineTo(side * r * 0.25, -r * 1.40)
+        ..lineTo(side * r * 0.12, -r * 1.34)
+        ..close();
+      canvas.drawPath(rail, fill..color = steel);
+      canvas.drawPath(rail, stroke..color = accent.withValues(alpha: 0.85));
+    }
+
+    // 3 Sequentially pulsing magnetic capacitor coils.
+    for (var i = 0; i < 3; i++) {
+      final y = -r * 0.22 - i * r * 0.38;
+      final pulse = 0.45 + 0.55 * math.max(0.0, math.sin(t * 6.0 - i * 1.1));
+      canvas.drawLine(
+        Offset(-r * 0.34, y),
+        Offset(r * 0.34, y),
+        Paint()
+          ..color = accent.withValues(alpha: pulse)
+          ..strokeWidth = math.max(1.2, r * 0.11)
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  static void _drawFlamewheel(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+    bool isJammed,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    // Rear thermal forge vent.
+    canvas.drawArc(
+      Rect.fromCenter(
+        center: Offset(0, r * 0.25),
+        width: r * 0.86,
+        height: r * 0.64,
+      ),
+      0.2,
+      math.pi - 0.4,
+      true,
+      fill..color = accent.withValues(alpha: 0.55),
+    );
+
+    // Curved saw-launcher cradle arms.
+    for (final side in const <double>[-1.0, 1.0]) {
+      final arm = Path()
+        ..moveTo(side * r * 0.24, r * 0.32)
+        ..lineTo(side * r * 0.66, -r * 0.18)
+        ..lineTo(side * r * 0.52, -r * 0.92)
+        ..lineTo(side * r * 0.34, -r * 0.72)
+        ..lineTo(side * r * 0.40, -r * 0.14)
+        ..lineTo(side * r * 0.16, r * 0.18)
+        ..close();
+      canvas.drawPath(arm, fill..color = darkHull);
+      canvas.drawPath(arm, stroke..color = steel);
+    }
+
+    // Spinning loaded fiery sawblade in cradle.
+    canvas.save();
+    canvas.translate(0, -r * 0.42);
+    if (!isJammed) {
+      canvas.rotate(t * 7.0);
+    }
+    final bladeRadius = r * 0.44;
+    final sawPath = _sawbladePath(Offset.zero, bladeRadius, 8);
+    canvas.drawPath(sawPath, fill..color = const Color(0xFFFFB703));
+    canvas.drawPath(sawPath, stroke..color = accent);
+    canvas.drawCircle(
+      Offset.zero,
+      bladeRadius * 0.42,
+      fill..color = const Color(0xFF1F2937),
+    );
+    canvas.drawCircle(
+      Offset.zero,
+      bladeRadius * 0.18,
+      fill..color = const Color(0xFFFFF3B0),
+    );
+    canvas.restore();
+  }
+
+  static void _drawSkyBarrage(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    bool isJammed,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    // Swept missile stabilizer side fins.
+    final fins = Path()
+      ..moveTo(-r * 0.76, r * 0.28)
+      ..lineTo(-r * 0.48, -r * 0.34)
+      ..lineTo(r * 0.48, -r * 0.34)
+      ..lineTo(r * 0.76, r * 0.28)
+      ..close();
+    canvas.drawPath(fins, fill..color = const Color(0xFF1A2942));
+    canvas.drawPath(fins, stroke..color = steel);
+
+    // Angled armored quad-cell pod block.
+    final podRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(0, -r * 0.28),
+        width: r * 1.18,
+        height: r * 1.10,
+      ),
+      Radius.circular(r * 0.18),
+    );
+    canvas.drawRRect(podRect, fill..color = darkHull);
+    canvas.drawRRect(podRect, stroke..color = accent);
+
+    // 2x2 recessed launch tubes + visible red-orange warhead noses.
+    final offsets = <Offset>[
+      Offset(-r * 0.26, -r * 0.56),
+      Offset(r * 0.26, -r * 0.56),
+      Offset(-r * 0.26, -r * 0.04),
+      Offset(r * 0.26, -r * 0.04),
+    ];
+    for (final cell in offsets) {
+      canvas.drawCircle(cell, r * 0.20, fill..color = const Color(0xFF040812));
+      canvas.drawCircle(
+        cell,
+        r * 0.13,
+        fill..color = isJammed ? steel : accent,
+      );
+      canvas.drawCircle(
+        Offset(cell.dx, cell.dy - r * 0.03),
+        r * 0.06,
+        fill..color = const Color(0xFFFFE58F),
+      );
+    }
+  }
+
+  static void _drawTeslaCoil(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+    bool isJammed,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    // Stepped copper-blue transformer base.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(0, r * 0.26),
+          width: r * 0.92,
+          height: r * 0.42,
+        ),
+        Radius.circular(r * 0.12),
+      ),
+      fill..color = const Color(0xFF43291F),
+    );
+
+    // Central conductive pylon spire.
+    final spire = Path()
+      ..moveTo(-r * 0.26, r * 0.22)
+      ..lineTo(-r * 0.10, -r * 0.88)
+      ..lineTo(r * 0.10, -r * 0.88)
+      ..lineTo(r * 0.26, r * 0.22)
+      ..close();
+    canvas.drawPath(spire, fill..color = darkHull);
+    canvas.drawPath(spire, stroke..color = steel);
+
+    // Twin elliptical induction rings.
+    for (final ringY in <double>[-r * 0.22, -r * 0.56]) {
+      final w = ringY < -r * 0.4 ? r * 0.92 : r * 1.18;
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(0, ringY), width: w, height: r * 0.30),
+        Paint()
+          ..color = accent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.2, r * 0.11),
+      );
+    }
+
+    // High-voltage discharge crown sphere.
+    final crown = Offset(0, -r * 0.96);
+    canvas.drawCircle(
+      crown,
+      r * 0.28,
+      fill..color = accent.withValues(alpha: 0.38),
+    );
+    canvas.drawCircle(crown, r * 0.18, fill..color = const Color(0xFFE0F7FF));
+
+    // Tiny animated spark whisker.
+    if (!isJammed) {
+      final dir = (math.sin(t * 15.0) >= 0) ? 1.0 : -1.0;
+      final arc = Path()
+        ..moveTo(crown.dx, crown.dy)
+        ..lineTo(crown.dx + dir * r * 0.36, crown.dy - r * 0.18)
+        ..lineTo(crown.dx + dir * r * 0.20, crown.dy - r * 0.34)
+        ..lineTo(crown.dx + dir * r * 0.48, crown.dy - r * 0.40);
+      canvas.drawPath(
+        arc,
+        Paint()
+          ..color = const Color(0xFFBAE6FD)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(0.9, r * 0.08),
+      );
+    }
+  }
+
+  static void _drawStormSpire(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+    bool isJammed,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    // Tall central weather-rod obelisk.
+    final obelisk = Path()
+      ..moveTo(0, -r * 1.28)
+      ..lineTo(r * 0.24, r * 0.36)
+      ..lineTo(-r * 0.24, r * 0.36)
+      ..close();
+    canvas.drawPath(obelisk, fill..color = darkHull);
+    canvas.drawPath(obelisk, stroke..color = accent);
+
+    // Angled side lightning attractor prongs.
+    for (final side in const <double>[-1.0, 1.0]) {
+      final prong = Path()
+        ..moveTo(side * r * 0.20, 0)
+        ..lineTo(side * r * 0.68, -r * 0.48)
+        ..lineTo(side * r * 0.56, -r * 0.96);
+      canvas.drawPath(
+        prong,
+        Paint()
+          ..color = steel
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.2, r * 0.11)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      canvas.drawCircle(
+        Offset(side * r * 0.56, -r * 0.96),
+        r * 0.10,
+        fill..color = accent,
+      );
+    }
+
+    // Orbiting electrostatic nodes.
+    final orbitAngle = isJammed ? 0.4 : t * 3.5;
+    for (var i = 0; i < 2; i++) {
+      final theta = orbitAngle + i * math.pi;
+      final nx = math.cos(theta) * r * 0.52;
+      final ny = -r * 0.58 + math.sin(theta) * r * 0.16;
+      canvas.drawCircle(
+        Offset(nx, ny),
+        r * 0.09,
+        fill..color = const Color(0xFFE0F7FF),
+      );
+    }
+
+    // Sky-bolt apex beacon.
+    canvas.drawCircle(
+      Offset(0, -r * 1.28),
+      r * 0.15,
+      fill..color = const Color(0xFFFFFFFF),
+    );
+  }
+
+  static void _drawPrismLaser(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    // Swept refractive stabilizer wings.
+    for (final side in const <double>[-1.0, 1.0]) {
+      final wing = Path()
+        ..moveTo(side * r * 0.16, r * 0.30)
+        ..lineTo(side * r * 0.78, -r * 0.18)
+        ..lineTo(side * r * 0.46, -r * 0.76)
+        ..lineTo(side * r * 0.18, -r * 0.34)
+        ..close();
+      canvas.drawPath(wing, fill..color = darkHull);
+      canvas.drawPath(wing, stroke..color = steel);
+    }
+
+    // Central faceted triangular crystal prism.
+    final crystal = Path()
+      ..moveTo(0, -r * 1.18)
+      ..lineTo(r * 0.36, -r * 0.34)
+      ..lineTo(0, r * 0.24)
+      ..lineTo(-r * 0.36, -r * 0.34)
+      ..close();
+    canvas.drawPath(crystal, fill..color = accent.withValues(alpha: 0.75));
+    canvas.drawPath(crystal, stroke..color = const Color(0xFFFDF2F8));
+
+    // Inner bright facet beam split.
+    final pulse = 0.6 + 0.4 * math.sin(t * 5.0);
+    canvas.drawLine(
+      Offset(0, r * 0.16),
+      Offset(0, -r * 1.12),
+      Paint()
+        ..color = Color.fromRGBO(255, 255, 255, pulse)
+        ..strokeWidth = math.max(1.0, r * 0.10),
+    );
+  }
+
+  static void _drawFocusBeam(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.1, r * 0.10);
+
+    // Heavy rear thermal sink block.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(0, r * 0.22),
+          width: r * 0.94,
+          height: r * 0.56,
+        ),
+        Radius.circular(r * 0.12),
+      ),
+      fill..color = darkHull,
+    );
+
+    // Articulated twin converging focusing caliper arms.
+    for (final side in const <double>[-1.0, 1.0]) {
+      final caliper = Path()
+        ..moveTo(side * r * 0.32, r * 0.18)
+        ..lineTo(side * r * 0.58, -r * 0.46)
+        ..lineTo(side * r * 0.20, -r * 1.12)
+        ..lineTo(side * r * 0.12, -r * 0.96)
+        ..lineTo(side * r * 0.36, -r * 0.46)
+        ..lineTo(side * r * 0.16, r * 0.08)
+        ..close();
+      canvas.drawPath(caliper, fill..color = steel);
+      canvas.drawPath(caliper, stroke..color = accent.withValues(alpha: 0.7));
+    }
+
+    // Converging high-intensity focus lens orb.
+    final lensR = r * (0.24 + 0.05 * math.sin(t * 7.0));
+    final focusPos = Offset(0, -r * 0.54);
+    canvas.drawCircle(
+      focusPos,
+      lensR * 1.35,
+      fill..color = accent.withValues(alpha: 0.42),
+    );
+    canvas.drawCircle(focusPos, lensR, fill..color = accent);
+    canvas.drawCircle(
+      focusPos,
+      lensR * 0.5,
+      fill..color = const Color(0xFFFFFFFF),
+    );
+    canvas.drawLine(
+      focusPos,
+      Offset(0, -r * 1.18),
+      Paint()
+        ..color = const Color(0xFFFFFFFF)
+        ..strokeWidth = math.max(1.0, r * 0.09),
+    );
+  }
+
+  static void _drawHivePod(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+    bool isJammed,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    // Hexagonal chitinous carrier pod.
+    final hex = Path();
+    for (var i = 0; i < 6; i++) {
+      final theta = -math.pi / 2 + i * (math.pi / 3);
+      final px = math.cos(theta) * r * 0.76;
+      final py = -r * 0.22 + math.sin(theta) * r * 0.82;
+      if (i == 0) {
+        hex.moveTo(px, py);
+      } else {
+        hex.lineTo(px, py);
+      }
+    }
+    hex.close();
+    canvas.drawPath(hex, fill..color = darkHull);
+    canvas.drawPath(hex, stroke..color = accent);
+
+    // Chitin side pincer guards.
+    for (final side in const <double>[-1.0, 1.0]) {
+      final claw = Path()
+        ..moveTo(side * r * 0.44, -r * 0.56)
+        ..lineTo(side * r * 0.64, -r * 1.04)
+        ..lineTo(side * r * 0.22, -r * 0.84)
+        ..close();
+      canvas.drawPath(claw, fill..color = steel);
+    }
+
+    // 3 Sequentially pulsing bio-drone honeycomb launch cells.
+    final cells = <Offset>[
+      Offset(0, -r * 0.56),
+      Offset(-r * 0.28, -r * 0.06),
+      Offset(r * 0.28, -r * 0.06),
+    ];
+    for (var i = 0; i < cells.length; i++) {
+      final pulse = isJammed
+          ? 0.3
+          : 0.45 + 0.55 * math.max(0.0, math.sin(t * 4.5 - i * 1.2));
+      canvas.drawCircle(
+        cells[i],
+        r * 0.18,
+        fill..color = accent.withValues(alpha: pulse * 0.75),
+      );
+      canvas.drawCircle(
+        cells[i],
+        r * 0.09,
+        fill..color = Color.fromRGBO(167, 243, 208, pulse),
+      );
+    }
+  }
+
+  static void _drawGravityVortex(
+    Canvas canvas,
+    double r,
+    Color accent,
+    Color darkHull,
+    Color steel,
+    double t,
+    bool isJammed,
+  ) {
+    final fill = Paint()..style = PaintingStyle.fill;
+    final spin = isJammed ? 0.5 : t * 2.8;
+    final corePos = Offset(0, -r * 0.28);
+
+    // Support yoke stanchions.
+    for (final side in const <double>[-1.0, 1.0]) {
+      canvas.drawLine(
+        Offset(side * r * 0.46, r * 0.34),
+        Offset(side * r * 0.62, -r * 0.28),
+        Paint()
+          ..color = steel
+          ..strokeWidth = math.max(1.4, r * 0.12)
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // Dual counter-rotating gyroscopic containment rings.
+    for (final dir in const <double>[1.0, -1.0]) {
+      canvas.save();
+      canvas.translate(corePos.dx, corePos.dy);
+      canvas.rotate(spin * dir + (dir > 0 ? 0.45 : -0.45));
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: r * 1.44, height: r * 0.58),
+        Paint()
+          ..color = dir > 0 ? accent : const Color(0xFFDDD6FE)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.1, r * 0.10),
+      );
+      canvas.restore();
+    }
+
+    // Black singularity core & bright accretion horizon rim.
+    canvas.drawCircle(
+      corePos,
+      r * 0.36,
+      fill..color = accent.withValues(alpha: 0.45),
+    );
+    canvas.drawCircle(corePos, r * 0.25, fill..color = const Color(0xFF04020C));
+    canvas.drawCircle(
+      corePos,
+      r * 0.25,
+      Paint()
+        ..color = const Color(0xFFE9D5FF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(0.9, r * 0.08),
+    );
+    canvas.drawCircle(corePos, r * 0.06, fill..color = darkHull);
+  }
+
+  static void _drawMuzzleFlash(
+    Canvas canvas,
+    double r,
+    Color accent,
+    double strength,
+  ) {
+    final flashY = -r * 1.24;
+    final flashR = r * 0.55 * (0.6 + 0.4 * strength);
+    final alpha = strength.clamp(0.0, 1.0);
+
+    canvas.drawCircle(
+      Offset(0, flashY),
+      flashR,
+      Paint()..color = accent.withValues(alpha: alpha * 0.45),
+    );
+
+    final star = Path()
+      ..moveTo(0, flashY - flashR * 1.1)
+      ..lineTo(flashR * 0.28, flashY - flashR * 0.22)
+      ..lineTo(flashR * 0.9, flashY)
+      ..lineTo(flashR * 0.22, flashY + flashR * 0.25)
+      ..lineTo(0, flashY + flashR * 0.6)
+      ..lineTo(-flashR * 0.22, flashY + flashR * 0.25)
+      ..lineTo(-flashR * 0.9, flashY)
+      ..lineTo(-flashR * 0.28, flashY - flashR * 0.22)
+      ..close();
+    canvas.drawPath(
+      star,
+      Paint()..color = Color.fromRGBO(255, 255, 255, alpha * 0.92),
+    );
+  }
+
+  static void _drawJamStatic(Canvas canvas, double r, double t) {
+    final jitter = ((t * 16).floor() % 2 == 0) ? r * 0.12 : -r * 0.12;
+    final staticPaint = Paint()
+      ..color = const Color(0xFF7DD3FC)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, r * 0.09);
+
+    final arc = Path()
+      ..moveTo(-r * 0.55, -r * 0.35 + jitter)
+      ..lineTo(-r * 0.15, -r * 0.05 - jitter)
+      ..lineTo(r * 0.18, -r * 0.42 + jitter)
+      ..lineTo(r * 0.55, -r * 0.10 - jitter);
+    canvas.drawPath(arc, staticPaint);
+  }
+
+  static Path _regularOctagon(Offset center, double radius) {
+    final path = Path();
+    for (var i = 0; i < 8; i++) {
+      final theta = i * (math.pi / 4) + (math.pi / 8);
+      final px = center.dx + math.cos(theta) * radius;
+      final py = center.dy + math.sin(theta) * radius;
+      if (i == 0) {
+        path.moveTo(px, py);
+      } else {
+        path.lineTo(px, py);
+      }
+    }
+    path.close();
+    return path;
+  }
+
+  static Path _sawbladePath(Offset center, double outerRadius, int teeth) {
+    final path = Path();
+    final innerRadius = outerRadius * 0.68;
+    for (var i = 0; i < teeth; i++) {
+      final a0 = (2 * math.pi * i) / teeth;
+      final aMid = a0 + (math.pi / teeth) * 0.7;
+      final pOuter = Offset(
+        center.dx + math.cos(a0) * outerRadius,
+        center.dy + math.sin(a0) * outerRadius,
+      );
+      final pInner = Offset(
+        center.dx + math.cos(aMid) * innerRadius,
+        center.dy + math.sin(aMid) * innerRadius,
+      );
+      if (i == 0) {
+        path.moveTo(pOuter.dx, pOuter.dy);
+      } else {
+        path.lineTo(pOuter.dx, pOuter.dy);
+      }
+      path.lineTo(pInner.dx, pInner.dy);
+    }
+    path.close();
+    return path;
+  }
+}

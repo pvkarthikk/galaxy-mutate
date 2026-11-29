@@ -424,49 +424,167 @@ class WeaponProjectileComponent extends PositionComponent
 
     switch (_kind) {
       case ProjectileKind.pellet:
-        _fillPaint.color = const Color(0xFFE2E8F0);
-        canvas.drawCircle(center, 3.4, _fillPaint);
-      case ProjectileKind.sawblade:
-        _fillPaint.color = color.withValues(alpha: 0.35);
-        _strokePaint.color = const Color(0xFFFFB703);
-        canvas.drawCircle(center, _hitRadius, _fillPaint);
-        canvas.drawCircle(center, _hitRadius, _strokePaint);
-        for (var i = 0; i < 4; i++) {
-          final theta = i * math.pi / 2;
-          canvas.drawLine(
-            Offset(
-              center.dx - math.cos(theta) * _hitRadius,
-              center.dy - math.sin(theta) * _hitRadius,
-            ),
-            Offset(
-              center.dx + math.cos(theta) * _hitRadius,
-              center.dy + math.sin(theta) * _hitRadius,
-            ),
-            _strokePaint,
-          );
-        }
-      case ProjectileKind.missile:
-        _fillPaint.color = const Color(0xFFFF7B54);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromCenter(center: center, width: 6.0, height: 14.0),
-            const Radius.circular(3.0),
-          ),
-          _fillPaint,
-        );
-      case ProjectileKind.wasp:
-        _fillPaint.color = const Color(0xFF34D399);
-        final path = Path()
-          ..moveTo(center.dx, center.dy - 6.0)
-          ..lineTo(center.dx - 5.0, center.dy + 5.0)
-          ..lineTo(center.dx + 5.0, center.dy + 5.0)
+        // Tapered high-velocity kinetic plasma tracer (facing -Y in local space).
+        final outer = Path()
+          ..moveTo(center.dx, center.dy - 7.5)
+          ..lineTo(center.dx + 3.0, center.dy)
+          ..lineTo(center.dx, center.dy + 9.0)
+          ..lineTo(center.dx - 3.0, center.dy)
           ..close();
-        canvas.drawPath(path, _fillPaint);
+        canvas.drawPath(
+          outer,
+          _fillPaint..color = color.withValues(alpha: 0.45),
+        );
+        final core = Path()
+          ..moveTo(center.dx, center.dy - 6.0)
+          ..lineTo(center.dx + 1.5, center.dy - 0.5)
+          ..lineTo(center.dx, center.dy + 5.5)
+          ..lineTo(center.dx - 1.5, center.dy - 0.5)
+          ..close();
+        canvas.drawPath(core, _fillPaint..color = const Color(0xFFF8FAFC));
+
+      case ProjectileKind.sawblade:
+        // Genuine spinning 8-tooth serrated fiery sawblade.
+        final spinAngle = _age * 8.0;
+        final bladeRadius = _hitRadius;
+        final teeth = 8;
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        // Subtle fiery halo around blade perimeter.
+        canvas.drawCircle(
+          Offset.zero,
+          bladeRadius * 1.18,
+          _fillPaint..color = color.withValues(alpha: 0.24),
+        );
+        canvas.rotate(spinAngle);
+        final bladePath = Path();
+        final innerR = bladeRadius * 0.68;
+        for (var i = 0; i < teeth; i++) {
+          final a0 = (2 * math.pi * i) / teeth;
+          final aMid = a0 + (math.pi / teeth) * 0.72;
+          final ox = math.cos(a0) * bladeRadius;
+          final oy = math.sin(a0) * bladeRadius;
+          final ix = math.cos(aMid) * innerR;
+          final iy = math.sin(aMid) * innerR;
+          if (i == 0) {
+            bladePath.moveTo(ox, oy);
+          } else {
+            bladePath.lineTo(ox, oy);
+          }
+          bladePath.lineTo(ix, iy);
+        }
+        bladePath.close();
+        canvas.drawPath(bladePath, _fillPaint..color = const Color(0xFFFFB703));
+        canvas.drawPath(
+          bladePath,
+          _strokePaint
+            ..color = const Color(0xFFFF5E36)
+            ..strokeWidth = 1.4,
+        );
+        canvas.drawCircle(
+          Offset.zero,
+          bladeRadius * 0.42,
+          _fillPaint..color = const Color(0xFF1E293B),
+        );
+        canvas.drawCircle(
+          Offset.zero,
+          bladeRadius * 0.20,
+          _fillPaint..color = const Color(0xFFFFF3B0),
+        );
+        canvas.restore();
+
+      case ProjectileKind.missile:
+        // Flickering rear rocket exhaust plume (+Y is tail).
+        final flicker = 0.75 + 0.25 * math.sin(_age * 52.0);
+        final exhaust = Path()
+          ..moveTo(center.dx - 2.4, center.dy + 5.5)
+          ..lineTo(center.dx, center.dy + 11.5 * flicker)
+          ..lineTo(center.dx + 2.4, center.dy + 5.5)
+          ..close();
+        canvas.drawPath(
+          exhaust,
+          _fillPaint..color = const Color(0xFFFFD166).withValues(alpha: 0.9),
+        );
+
+        // Swept tail stabilizer fins.
+        final fins = Path()
+          ..moveTo(center.dx, center.dy + 1.0)
+          ..lineTo(center.dx - 5.2, center.dy + 6.5)
+          ..lineTo(center.dx + 5.2, center.dy + 6.5)
+          ..close();
+        canvas.drawPath(fins, _fillPaint..color = const Color(0xFFEA580C));
+
+        // Sleek fusiform warhead body & bright nosecone.
+        final body = Path()
+          ..moveTo(center.dx, center.dy - 8.0)
+          ..lineTo(center.dx + 3.0, center.dy - 2.0)
+          ..lineTo(center.dx + 2.5, center.dy + 5.5)
+          ..lineTo(center.dx - 2.5, center.dy + 5.5)
+          ..lineTo(center.dx - 3.0, center.dy - 2.0)
+          ..close();
+        canvas.drawPath(body, _fillPaint..color = const Color(0xFFFF7B54));
+        canvas.drawCircle(
+          Offset(center.dx, center.dy - 5.0),
+          1.6,
+          _fillPaint..color = const Color(0xFFFFF7ED),
+        );
+
+      case ProjectileKind.wasp:
+        // Bio-mechanical winged micro-drone dart.
+        final wingBeat = math.sin(_age * 48.0) * 1.6;
+        final lWing = Path()
+          ..moveTo(center.dx - 1.0, center.dy - 1.0)
+          ..lineTo(center.dx - 7.0, center.dy - 3.0 + wingBeat)
+          ..lineTo(center.dx - 4.5, center.dy + 3.5 + wingBeat)
+          ..close();
+        final rWing = Path()
+          ..moveTo(center.dx + 1.0, center.dy - 1.0)
+          ..lineTo(center.dx + 7.0, center.dy - 3.0 + wingBeat)
+          ..lineTo(center.dx + 4.5, center.dy + 3.5 + wingBeat)
+          ..close();
+        canvas.drawPath(lWing, _fillPaint..color = const Color(0x88C4B5FD));
+        canvas.drawPath(rWing, _fillPaint..color = const Color(0x88C4B5FD));
+
+        final body = Path()
+          ..moveTo(center.dx, center.dy - 6.8)
+          ..lineTo(center.dx + 2.8, center.dy + 1.5)
+          ..lineTo(center.dx, center.dy + 5.5)
+          ..lineTo(center.dx - 2.8, center.dy + 1.5)
+          ..close();
+        canvas.drawPath(body, _fillPaint..color = const Color(0xFF34D399));
+        canvas.drawCircle(
+          Offset(center.dx, center.dy - 1.5),
+          1.8,
+          _fillPaint..color = const Color(0xFFE9D5FF),
+        );
+
       case ProjectileKind.miniPayload:
-        _fillPaint.color = color;
-        _strokePaint.color = const Color(0xFFFFFFFF);
-        canvas.drawCircle(center, 4.5, _fillPaint);
-        canvas.drawCircle(center, 4.5, _strokePaint);
+        // Spinning 4-point radiant elemental star-orb.
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        canvas.rotate(_age * 7.5);
+        canvas.drawCircle(
+          Offset.zero,
+          5.8,
+          _fillPaint..color = color.withValues(alpha: 0.35),
+        );
+        final star = Path()
+          ..moveTo(0, -6.5)
+          ..lineTo(2.0, -2.0)
+          ..lineTo(6.5, 0)
+          ..lineTo(2.0, 2.0)
+          ..lineTo(0, 6.5)
+          ..lineTo(-2.0, 2.0)
+          ..lineTo(-6.5, 0)
+          ..lineTo(-2.0, -2.0)
+          ..close();
+        canvas.drawPath(star, _fillPaint..color = color);
+        canvas.drawCircle(
+          Offset.zero,
+          2.0,
+          _fillPaint..color = const Color(0xFFFFFFFF),
+        );
+        canvas.restore();
     }
   }
 

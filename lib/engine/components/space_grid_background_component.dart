@@ -34,18 +34,39 @@ class SpaceGridBackgroundComponent extends PositionComponent
     ArenaConstants.worldHeight - 2,
   );
 
-  final List<({Offset position, double radius, int tier})> _stars;
+  final List<({double x, double y, double radius, double speed, int tier})>
+  _stars;
+  double _timeSeconds = 0.0;
 
   final Paint _backgroundPaint = Paint()
     ..shader = const LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: [Color(0xFF050814), Color(0xFF0A1328)],
+      colors: [Color(0xFF030612), Color(0xFF071128), Color(0xFF0A1934)],
     ).createShader(_arenaRect);
 
+  final Paint _nebulaLeftPaint = Paint()
+    ..shader = const RadialGradient(
+      colors: [Color(0x284338CA), Color(0x004338CA)],
+    ).createShader(Rect.fromCircle(center: const Offset(75, 190), radius: 220));
+
+  final Paint _nebulaRightPaint = Paint()
+    ..shader =
+        const RadialGradient(colors: [Color(0x22BE185D), Color(0x00BE185D)])
+            .createShader(
+              Rect.fromCircle(center: const Offset(375, 340), radius: 210),
+            );
+
+  final Paint _riftGlowPaint = Paint()
+    ..shader = const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [Color(0x55FB7185), Color(0x18D946EF), Color(0x00000000)],
+    ).createShader(const Rect.fromLTWH(0, 0, ArenaConstants.worldWidth, 34));
+
   final Paint _gridPaint = Paint()
-    ..color = const Color(0x1826D7FF)
-    ..strokeWidth = 1.0;
+    ..color = const Color(0x1426D7FF)
+    ..strokeWidth = 0.9;
 
   final Paint _borderGlowPaint = Paint()
     ..color = const Color(0x3326D7FF)
@@ -58,26 +79,29 @@ class SpaceGridBackgroundComponent extends PositionComponent
     ..style = PaintingStyle.stroke
     ..strokeWidth = 1.25;
 
-  final List<Paint> _starPaints = [
-    Paint()..color = const Color(0x33CFE9FF),
-    Paint()..color = const Color(0x66CFE9FF),
-    Paint()..color = const Color(0xAA7CE8FF),
-  ];
+  final Paint _starPaint = Paint()..style = PaintingStyle.fill;
 
-  static List<({Offset position, double radius, int tier})> _generateStars() {
+  static List<({double x, double y, double radius, double speed, int tier})>
+  _generateStars() {
     final rng = math.Random(42);
     return List.unmodifiable(
-      List.generate(56, (_) {
+      List.generate(64, (_) {
+        final tier = rng.nextInt(3);
         return (
-          position: Offset(
-            rng.nextDouble() * ArenaConstants.worldWidth,
-            rng.nextDouble() * ArenaConstants.worldHeight,
-          ),
-          radius: 0.7 + rng.nextDouble() * 1.1,
-          tier: rng.nextInt(3),
+          x: rng.nextDouble() * ArenaConstants.worldWidth,
+          y: rng.nextDouble() * ArenaConstants.worldHeight,
+          radius: 0.65 + rng.nextDouble() * 1.15,
+          speed: 3.5 + tier * 4.5,
+          tier: tier,
         );
       }),
     );
+  }
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _timeSeconds += dt;
   }
 
   @override
@@ -89,9 +113,22 @@ class SpaceGridBackgroundComponent extends PositionComponent
   @override
   void render(Canvas canvas) {
     canvas.drawRect(_arenaRect, _backgroundPaint);
+    canvas.drawRect(_arenaRect, _nebulaLeftPaint);
+    canvas.drawRect(_arenaRect, _nebulaRightPaint);
 
-    for (final star in _stars) {
-      canvas.drawCircle(star.position, star.radius, _starPaints[star.tier]);
+    for (var i = 0; i < _stars.length; i++) {
+      final star = _stars[i];
+      final dy =
+          (star.y + _timeSeconds * star.speed) % ArenaConstants.worldHeight;
+      final twinkle = 0.55 + 0.45 * math.sin(_timeSeconds * 2.4 + i * 1.3);
+      final baseAlpha = switch (star.tier) {
+        0 => 0.24,
+        1 => 0.45,
+        _ => 0.72,
+      };
+      _starPaint.color = const Color(0xFFCFE9FF)
+          .withValues(alpha: baseAlpha * twinkle);
+      canvas.drawCircle(Offset(star.x, dy), star.radius, _starPaint);
     }
 
     for (
@@ -117,6 +154,12 @@ class SpaceGridBackgroundComponent extends PositionComponent
         _gridPaint,
       );
     }
+
+    // Subtle Hive Breach Rift wash along the top enemy entry threshold.
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, ArenaConstants.worldWidth, 34),
+      _riftGlowPaint,
+    );
 
     canvas.drawRect(_frameRect, _borderGlowPaint);
     canvas.drawRect(_frameRect, _borderPaint);

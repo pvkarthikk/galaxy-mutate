@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/draft/draft_card.dart';
+import '../domain/weapons/weapon_catalog.dart';
 import '../engine/aegis_hive_game.dart';
+import 'widgets/weapon_glyph.dart';
 
 /// Modal level-up overlay presenting 3 draft cards and free Reroll action.
 class CardDraftModal extends StatelessWidget {
@@ -170,28 +172,126 @@ class _DraftCardTile extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6.0),
-              Text(
-                card.title,
-                style: TextStyle(
-                  color: card.isGoldFusion
-                      ? const Color(0xFFFFE58F)
-                      : const Color(0xFFE6F1FF),
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 4.0),
-              Text(
-                card.subtitle,
-                style: const TextStyle(
-                  color: Color(0xFFCBD5E1),
-                  fontSize: 12.0,
-                  height: 1.25,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _DraftCardVisualBadge(card: card, elementColor: elementColor),
+                  const SizedBox(width: 10.0),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          card.title,
+                          style: TextStyle(
+                            color: card.isGoldFusion
+                                ? const Color(0xFFFFE58F)
+                                : const Color(0xFFE6F1FF),
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4.0),
+                        Text(
+                          card.subtitle,
+                          style: const TextStyle(
+                            color: Color(0xFFCBD5E1),
+                            fontSize: 12.0,
+                            height: 1.25,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DraftCardVisualBadge extends StatelessWidget {
+  const _DraftCardVisualBadge({required this.card, required this.elementColor});
+
+  final DraftCard card;
+  final Color elementColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final pair = card.fusionPair;
+    if (pair != null) {
+      final firstColor = AegisHiveGame.colorForElement(
+        WeaponCatalog.definitionFor(pair.first).element,
+      );
+      final secondColor = AegisHiveGame.colorForElement(
+        WeaponCatalog.definitionFor(pair.second).element,
+      );
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 6.0),
+        decoration: BoxDecoration(
+          color: const Color(0xFF141006),
+          borderRadius: BorderRadius.circular(10.0),
+          border: Border.all(color: const Color(0xAAFFD166)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            WeaponGlyph(
+              weaponId: pair.first,
+              accentColor: firstColor,
+              size: 24.0,
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 2.0),
+              child: Icon(
+                Icons.add_rounded,
+                size: 13.0,
+                color: Color(0xFFFFD166),
+              ),
+            ),
+            WeaponGlyph(
+              weaponId: pair.second,
+              accentColor: secondColor,
+              size: 24.0,
+            ),
+          ],
+        ),
+      );
+    }
+
+    final weaponId = card.weaponId;
+    if (weaponId != null) {
+      return Container(
+        width: 40.0,
+        height: 40.0,
+        decoration: BoxDecoration(
+          color: const Color(0xFF071024),
+          borderRadius: BorderRadius.circular(10.0),
+          border: Border.all(color: elementColor.withValues(alpha: 0.75)),
+        ),
+        child: Center(
+          child: WeaponGlyph(
+            weaponId: weaponId,
+            accentColor: elementColor,
+            size: 28.0,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: 40.0,
+      height: 40.0,
+      decoration: BoxDecoration(
+        color: elementColor.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10.0),
+        border: Border.all(color: elementColor.withValues(alpha: 0.75)),
+      ),
+      child: Center(
+        child: Icon(Icons.shield_rounded, size: 22.0, color: elementColor),
       ),
     );
   }

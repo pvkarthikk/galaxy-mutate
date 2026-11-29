@@ -93,12 +93,25 @@ class FortressDomeComponent extends PositionComponent
     ..strokeWidth = 4.0
     ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
 
-  final Paint _domeFillPaint = Paint()..color = const Color(0xDD09142B);
+  final Paint _domeFillPaint = Paint()..color = const Color(0xEE081228);
+
+  final Paint _domeBulkheadPaint = Paint()
+    ..color = const Color(0x443B6CA8)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.2;
 
   final Paint _domeRimPaint = Paint()
-    ..color = const Color(0xFF1D4E73)
+    ..color = const Color(0xFF1E5680)
     ..style = PaintingStyle.stroke
     ..strokeWidth = 2.0;
+
+  final Paint _shimmerPaint = Paint()
+    ..color = const Color(0xAAE0F7FF)
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 3.2;
+
+  final Paint _beadPaint = Paint()..style = PaintingStyle.fill;
 
   final Paint _domeTrackPaint = Paint()
     ..color = const Color(0x331E293B)
@@ -186,9 +199,37 @@ class FortressDomeComponent extends PositionComponent
     canvas.save();
     canvas.clipRect(_arenaRect);
 
-    // Armored Fortress Dome body and structural inner rim.
+    // Armored Fortress Dome body and radial bulkhead plating lines.
     canvas.drawCircle(_domeCenter, ArenaConstants.domeRadius, _domeFillPaint);
     canvas.drawCircle(_domeCenter, ArenaConstants.domeRadius, _domeRimPaint);
+    canvas.drawCircle(
+      _domeCenter,
+      ArenaConstants.domeRadius - 42.0,
+      _domeBulkheadPaint,
+    );
+    canvas.drawCircle(
+      _domeCenter,
+      ArenaConstants.domeRadius - 94.0,
+      _domeBulkheadPaint,
+    );
+    for (var i = -3; i <= 3; i++) {
+      final ribAngle = -math.pi / 2 + i * 0.28;
+      canvas.drawLine(
+        Offset(
+          _domeCenter.dx +
+              math.cos(ribAngle) * (ArenaConstants.domeRadius - 94),
+          _domeCenter.dy +
+              math.sin(ribAngle) * (ArenaConstants.domeRadius - 94),
+        ),
+        Offset(
+          _domeCenter.dx +
+              math.cos(ribAngle) * (ArenaConstants.domeRadius - 18),
+          _domeCenter.dy +
+              math.sin(ribAngle) * (ArenaConstants.domeRadius - 18),
+        ),
+        _domeBulkheadPaint,
+      );
+    }
 
     final runState = game.runState;
 
@@ -216,6 +257,19 @@ class FortressDomeComponent extends PositionComponent
         false,
         _shieldArcPaint,
       );
+      // Sweeping plasma shimmer traveling along the active shield arc.
+      final shimmerSpan = math.min(0.24, shieldSweep * 0.35);
+      final travelRange = math.max(0.0, shieldSweep - shimmerSpan);
+      if (travelRange > 0.02) {
+        final t = (_pulseTime * 0.45) % 1.0;
+        canvas.drawArc(
+          _domeOuterRect,
+          _arcStartAngle + travelRange * t,
+          shimmerSpan,
+          false,
+          _shimmerPaint,
+        );
+      }
     }
 
     // Curved Hull HP bar slightly inset beneath the shield arc.
@@ -265,12 +319,14 @@ class FortressDomeComponent extends PositionComponent
     for (var i = 0; i < _turretMountPositions.length; i++) {
       final pos = _turretMountPositions[i];
       final offset = Offset(pos.x, pos.y);
-      _drawOctagonSocket(canvas, offset, 15.0);
-      final label = _slotLabels[i];
-      label.paint(
-        canvas,
-        Offset(offset.dx - label.width / 2, offset.dy - label.height / 2),
-      );
+      _drawOctagonSocket(canvas, offset, 16.0);
+      if (!game.equippedTurrets.containsKey(i)) {
+        final label = _slotLabels[i];
+        label.paint(
+          canvas,
+          Offset(offset.dx - label.width / 2, offset.dy - label.height / 2),
+        );
+      }
     }
 
     canvas.restore();
@@ -296,6 +352,16 @@ class FortressDomeComponent extends PositionComponent
       canvas.drawLine(p1, p2, _dangerLinePaint);
     }
 
+    // End bracket hazard chevrons on left and right margins.
+    for (final xPos in <double>[6.0, ArenaConstants.worldWidth - 6.0]) {
+      final dir = xPos < ArenaConstants.centerX ? 1.0 : -1.0;
+      final chev = Path()
+        ..moveTo(xPos, y - 5.0)
+        ..lineTo(xPos + dir * 5.0, y)
+        ..lineTo(xPos, y + 5.0);
+      canvas.drawPath(chev, _dangerLinePaint);
+    }
+
     _dangerLabelPainter.paint(
       canvas,
       Offset(16.0, y - _dangerLabelPainter.height - 3.0),
@@ -303,20 +369,27 @@ class FortressDomeComponent extends PositionComponent
   }
 
   void _drawOctagonSocket(Canvas canvas, Offset center, double radius) {
-    final path = Path();
+    final outer = Path();
+    final inner = Path();
     for (var i = 0; i < 8; i++) {
       final theta = (i * math.pi / 4) + (math.pi / 8);
       final px = center.dx + radius * math.cos(theta);
       final py = center.dy + radius * math.sin(theta);
+      final ix = center.dx + (radius * 0.72) * math.cos(theta);
+      final iy = center.dy + (radius * 0.72) * math.sin(theta);
       if (i == 0) {
-        path.moveTo(px, py);
+        outer.moveTo(px, py);
+        inner.moveTo(ix, iy);
       } else {
-        path.lineTo(px, py);
+        outer.lineTo(px, py);
+        inner.lineTo(ix, iy);
       }
     }
-    path.close();
-    canvas.drawPath(path, _mountFillPaint);
-    canvas.drawPath(path, _mountRingPaint);
+    outer.close();
+    inner.close();
+    canvas.drawPath(outer, _mountFillPaint);
+    canvas.drawPath(outer, _mountRingPaint);
+    canvas.drawPath(inner, _domeBulkheadPaint);
   }
 
   Color _hpColorForRatio(double ratio) {
@@ -339,8 +412,10 @@ class FortressDomeComponent extends PositionComponent
     for (final link in links) {
       final angleA = ArenaConstants.turretSlotAngles[link.slotA];
       final angleB = ArenaConstants.turretSlotAngles[link.slotB];
-      final startAngle = -math.pi / 2 + math.min(angleA, angleB);
-      final sweepAngle = (angleB - angleA).abs();
+      final minRel = math.min(angleA, angleB);
+      final maxRel = math.max(angleA, angleB);
+      final startAngle = -math.pi / 2 + minRel;
+      final sweepAngle = maxRel - minRel;
       final color = Color.lerp(
         AegisHiveGame.colorForElement(link.elementA),
         AegisHiveGame.colorForElement(link.elementB),
@@ -369,6 +444,24 @@ class FortressDomeComponent extends PositionComponent
           _tetherRailPaint,
         );
       }
+
+      // Traveling plasma energy bead shuttling along the fusion arc.
+      final pingPong = 0.5 + 0.5 * math.sin(_pulseTime * 3.8 + link.slotA);
+      final beadTheta = startAngle + sweepAngle * pingPong;
+      final beadPos = Offset(
+        _domeCenter.dx + math.cos(beadTheta) * ArenaConstants.turretMountRadius,
+        _domeCenter.dy + math.sin(beadTheta) * ArenaConstants.turretMountRadius,
+      );
+      canvas.drawCircle(
+        beadPos,
+        4.2,
+        _beadPaint..color = color.withValues(alpha: 0.75),
+      );
+      canvas.drawCircle(
+        beadPos,
+        2.0,
+        _beadPaint..color = const Color(0xFFFFFFFF),
+      );
     }
   }
 }

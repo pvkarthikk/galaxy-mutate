@@ -1,3 +1,4 @@
+import 'package:flame/game.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/combat/run_state.dart';
@@ -9,14 +10,16 @@ import '../domain/weapons/weapon_catalog.dart';
 import '../engine/aegis_hive_game.dart';
 import 'card_draft_modal.dart';
 import 'god_mode_lab_bar.dart';
+import 'widgets/weapon_glyph.dart';
 
-/// Complete 9:16 Combat HUD Overlay with top controls, Hive scan/mutation
-/// chips, XP & Fusion bar, bottom thumb ultimates, and Card Draft modal.
-class CombatHudOverlay extends StatelessWidget {
-  /// Creates a [CombatHudOverlay] bound to [game].
-  const CombatHudOverlay({
+/// Non-overlapping 9:16 Combat Arena layout separating the top command HUD,
+/// unobstructed central Flame battlefield viewport, and bottom tactical dock.
+class CombatArenaScaffold extends StatelessWidget {
+  /// Creates a [CombatArenaScaffold] bound to [game].
+  const CombatArenaScaffold({
     super.key,
     required this.game,
+    this.gameWidgetKey,
     this.onOpenCodex,
     this.onToggleGodMode,
     this.onToggleFloatingCallouts,
@@ -26,6 +29,9 @@ class CombatHudOverlay extends StatelessWidget {
 
   /// Hosted Flame game instance.
   final AegisHiveGame game;
+
+  /// Optional key forwarded to the hosted [GameWidget].
+  final Key? gameWidgetKey;
 
   /// Optional callback opening the 10×10 Combo Codex screen.
   final VoidCallback? onOpenCodex;
@@ -51,123 +57,202 @@ class CombatHudOverlay extends StatelessWidget {
         return ValueListenableBuilder<List<DraftCard>?>(
           valueListenable: game.activeDraftOffer,
           builder: (context, offer, _) {
-            return Stack(
-              children: [
-                if (isGodMode)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
+            return SafeArea(
+              child: Stack(
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DecoratedBox(
+                        key: const Key('combat_top_hud'),
                         decoration: BoxDecoration(
-                          border: Border.all(
-                            color: const Color(0xAAFFD166),
-                            width: 2.0,
+                          color: const Color(0xFF060C1D),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: isGodMode
+                                  ? const Color(0xAAFFD166)
+                                  : const Color(0x6638BDF8),
+                              width: 1.0,
+                            ),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            8.0,
+                            5.0,
+                            8.0,
+                            5.0,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _TopStatusBar(
+                                state: state,
+                                isGodMode: isGodMode,
+                                onTogglePause: game.togglePause,
+                                onToggleSpeed: game.toggleGameSpeed,
+                              ),
+                              const SizedBox(height: 4.0),
+                              ValueListenableBuilder<HiveScanState>(
+                                valueListenable: game.hiveScanNotifier,
+                                builder: (context, scan, _) {
+                                  return _HiveScanStrip(
+                                    scan: scan,
+                                    onTapDamageChip: (id) =>
+                                        _showDamageMutationDialog(context, id),
+                                    onTapBehavioralChip: (id) =>
+                                        _showBehavioralMutationDialog(
+                                          context,
+                                          id,
+                                        ),
+                                  );
+                                },
+                              ),
+                              if (isGodMode) ...[
+                                const SizedBox(height: 4.0),
+                                GodModeLabBar(game: game),
+                              ],
+                              const SizedBox(height: 4.0),
+                              ValueListenableBuilder<int>(
+                                valueListenable: game.loadoutRevision,
+                                builder: (context, _, _) {
+                                  return _XpProgressBar(
+                                    state: state,
+                                    fusionReady:
+                                        game.hasEligibleFusionAvailable,
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: ClipRect(
+                          key: const Key('combat_arena_viewport'),
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: GameWidget<AegisHiveGame>.controlled(
+                                  key: gameWidgetKey,
+                                  gameFactory: () => game,
+                                ),
+                              ),
+                              Positioned(
+                                top: 6.0,
+                                left: 12.0,
+                                right: 12.0,
+                                child: IgnorePointer(
+                                  child: ValueListenableBuilder<String?>(
+                                    valueListenable: game.latestSynergyCallout,
+                                    builder: (context, callout, _) {
+                                      if (callout == null) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return Center(
+                                        child: _SynergyCalloutPill(
+                                          label: callout,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      DecoratedBox(
+                        key: const Key('combat_bottom_dock'),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF060C1D),
+                          border: Border(
+                            top: BorderSide(
+                              color: isGodMode
+                                  ? const Color(0xAAFFD166)
+                                  : const Color(0x5538BDF8),
+                              width: 1.0,
+                            ),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            8.0,
+                            5.0,
+                            8.0,
+                            6.0,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ValueListenableBuilder<int>(
+                                valueListenable: game.loadoutRevision,
+                                builder: (context, _, _) {
+                                  return _TurretSlotStrip(
+                                    game: game,
+                                    onSelectSlot: (slot) =>
+                                        _openWeaponPicker(context, slot),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 5.0),
+                              _BottomThumbBar(
+                                state: state,
+                                onTriggerOverdrive: game.triggerOverdrivePulse,
+                                onTriggerOrbital: game.triggerOrbitalSweep,
+                                onCyclePriority: game.cycleTargetPriority,
+                                onClearFocus: game.clearForceFocus,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (isGodMode)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: const Color(0xAAFFD166),
+                              width: 2.0,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10.0,
-                      vertical: 6.0,
+                  if (offer != null)
+                    CardDraftModal(
+                      cards: offer,
+                      playerLevel: state.playerLevel,
+                      rerollsRemaining: state.rerollsRemaining,
+                      infiniteRerolls: state.infiniteRerolls,
+                      onSelectCard: game.selectDraftCard,
+                      onReroll: game.rerollDraftOffer,
+                    )
+                  else if (state.isPaused && state.status == RunStatus.active)
+                    _PauseModal(
+                      isGodMode: isGodMode,
+                      floatingCalloutsNotifier: game.floatingCalloutsEnabled,
+                      onResume: () => game.setPaused(false),
+                      onRestart: game.restartRun,
+                      onToggleCallouts:
+                          onToggleFloatingCallouts ??
+                          game.toggleFloatingCallouts,
+                      onOpenCodex: onOpenCodex,
+                      onToggleGodMode: onToggleGodMode,
+                      onExitToHub: onExitToHub,
+                    )
+                  else if (state.status != RunStatus.active)
+                    _EndRunModal(
+                      state: state,
+                      onRestart: game.restartRun,
+                      onOpenDebrief: onOpenDebrief,
                     ),
-                    child: Column(
-                      children: [
-                        _TopStatusBar(
-                          state: state,
-                          isGodMode: isGodMode,
-                          onTogglePause: game.togglePause,
-                          onToggleSpeed: game.toggleGameSpeed,
-                        ),
-                        const SizedBox(height: 5.0),
-                        ValueListenableBuilder<HiveScanState>(
-                          valueListenable: game.hiveScanNotifier,
-                          builder: (context, scan, _) {
-                            return _HiveScanStrip(
-                              scan: scan,
-                              onTapDamageChip: (id) =>
-                                  _showDamageMutationDialog(context, id),
-                              onTapBehavioralChip: (id) =>
-                                  _showBehavioralMutationDialog(context, id),
-                            );
-                          },
-                        ),
-                        if (isGodMode) ...[
-                          const SizedBox(height: 5.0),
-                          GodModeLabBar(game: game),
-                        ],
-                        const SizedBox(height: 5.0),
-                        ValueListenableBuilder<int>(
-                          valueListenable: game.loadoutRevision,
-                          builder: (context, _, _) {
-                            return _XpProgressBar(
-                              state: state,
-                              fusionReady: game.hasEligibleFusionAvailable,
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 5.0),
-                        ValueListenableBuilder<String?>(
-                          valueListenable: game.latestSynergyCallout,
-                          builder: (context, callout, _) {
-                            if (callout == null) {
-                              return const SizedBox.shrink();
-                            }
-                            return _SynergyCalloutPill(label: callout);
-                          },
-                        ),
-                        const Spacer(),
-                        ValueListenableBuilder<int>(
-                          valueListenable: game.loadoutRevision,
-                          builder: (context, _, _) {
-                            return _TurretSlotStrip(
-                              game: game,
-                              onSelectSlot: (slot) =>
-                                  _openWeaponPicker(context, slot),
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 6.0),
-                        _BottomThumbBar(
-                          state: state,
-                          onTriggerOverdrive: game.triggerOverdrivePulse,
-                          onTriggerOrbital: game.triggerOrbitalSweep,
-                          onCyclePriority: game.cycleTargetPriority,
-                          onClearFocus: game.clearForceFocus,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (offer != null)
-                  CardDraftModal(
-                    cards: offer,
-                    playerLevel: state.playerLevel,
-                    rerollsRemaining: state.rerollsRemaining,
-                    infiniteRerolls: state.infiniteRerolls,
-                    onSelectCard: game.selectDraftCard,
-                    onReroll: game.rerollDraftOffer,
-                  )
-                else if (state.isPaused && state.status == RunStatus.active)
-                  _PauseModal(
-                    isGodMode: isGodMode,
-                    floatingCalloutsNotifier: game.floatingCalloutsEnabled,
-                    onResume: () => game.setPaused(false),
-                    onRestart: game.restartRun,
-                    onToggleCallouts:
-                        onToggleFloatingCallouts ?? game.toggleFloatingCallouts,
-                    onOpenCodex: onOpenCodex,
-                    onToggleGodMode: onToggleGodMode,
-                    onExitToHub: onExitToHub,
-                  )
-                else if (state.status != RunStatus.active)
-                  _EndRunModal(
-                    state: state,
-                    onRestart: game.restartRun,
-                    onOpenDebrief: onOpenDebrief,
-                  ),
-              ],
+                ],
+              ),
             );
           },
         );
@@ -334,14 +419,19 @@ class CombatHudOverlay extends StatelessWidget {
                         );
                         final isSelected = equipped?.definition.id == def.id;
                         return ActionChip(
-                          avatar: CircleAvatar(
-                            backgroundColor: accent,
-                            child: Text(
-                              def.shortCode,
-                              style: const TextStyle(
-                                color: Color(0xFF050814),
-                                fontSize: 10.0,
-                                fontWeight: FontWeight.w800,
+                          avatar: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF071024),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: accent.withValues(alpha: 0.7),
+                              ),
+                            ),
+                            child: Center(
+                              child: WeaponGlyph(
+                                weaponId: def.id,
+                                accentColor: accent,
+                                size: 20.0,
                               ),
                             ),
                           ),
@@ -401,10 +491,10 @@ class _TopStatusBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final bossBadge = _bossTagForWave(state.currentWave);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
+      padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 3.5),
       decoration: BoxDecoration(
-        color: const Color(0xCC0A1328),
-        borderRadius: BorderRadius.circular(12.0),
+        color: const Color(0xFF0B152C),
+        borderRadius: BorderRadius.circular(10.0),
         border: Border.all(
           color: isGodMode ? const Color(0xAAFFD166) : const Color(0x5538BDF8),
         ),
@@ -416,12 +506,12 @@ class _TopStatusBar extends StatelessWidget {
             tooltip: 'Pause',
             icon: Icon(
               state.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-              size: 18.0,
+              size: 17.0,
             ),
             style: IconButton.styleFrom(
               foregroundColor: const Color(0xFF9EE8FF),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              minimumSize: const Size(28.0, 28.0),
+              minimumSize: const Size(26.0, 26.0),
               padding: EdgeInsets.zero,
             ),
           ),
@@ -459,7 +549,7 @@ class _TopStatusBar extends StatelessWidget {
                     'WAVE ${state.currentWave} / ${state.totalWaves}',
                     style: const TextStyle(
                       color: Color(0xFFE6F1FF),
-                      fontSize: 12.5,
+                      fontSize: 12.0,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.4,
                     ),
@@ -521,7 +611,7 @@ class _TopStatusBar extends StatelessWidget {
                     : const Color(0x6638BDF8),
               ),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              minimumSize: const Size(34.0, 26.0),
+              minimumSize: const Size(32.0, 24.0),
               padding: const EdgeInsets.symmetric(
                 horizontal: 6.0,
                 vertical: 2.0,
@@ -530,7 +620,7 @@ class _TopStatusBar extends StatelessWidget {
             child: Text(
               '${state.gameSpeedMultiplier.toInt()}x',
               style: const TextStyle(
-                fontSize: 11.0,
+                fontSize: 10.5,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -570,11 +660,15 @@ class _HiveScanStrip extends StatelessWidget {
         ? 'HIVE SCANNING...'
         : 'ADAPTING: ${MutationCatalog.damageSpec(scan.projectedDamageMutation!).displayName.toUpperCase()}';
 
+    final hasMutations =
+        scan.activeDamageMutations.isNotEmpty ||
+        scan.activeBehavioralMutation != null;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0),
+      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
       decoration: BoxDecoration(
-        color: const Color(0xB80A1328),
-        borderRadius: BorderRadius.circular(10.0),
+        color: const Color(0xFF0A1226),
+        borderRadius: BorderRadius.circular(8.0),
         border: Border.all(color: const Color(0x44FB7185)),
       ),
       child: Column(
@@ -582,14 +676,22 @@ class _HiveScanStrip extends StatelessWidget {
         children: [
           Row(
             children: [
+              const Icon(
+                Icons.radar_rounded,
+                size: 12.0,
+                color: Color(0xFFFB7185),
+              ),
+              const SizedBox(width: 4.0),
               Expanded(
                 child: Text(
                   projectedText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Color(0xFFFDA4AF),
-                    fontSize: 10.0,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
+                    letterSpacing: 0.5,
                   ),
                 ),
               ),
@@ -598,7 +700,7 @@ class _HiveScanStrip extends StatelessWidget {
                   'W+${scan.wavesUntilNextMutation}',
                   style: const TextStyle(
                     color: Color(0xFF94A3B8),
-                    fontSize: 10.0,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -609,59 +711,102 @@ class _HiveScanStrip extends StatelessWidget {
             borderRadius: BorderRadius.circular(4.0),
             child: LinearProgressIndicator(
               value: scan.scanProgress,
-              minHeight: 4.0,
+              minHeight: 3.5,
               backgroundColor: const Color(0xFF1E293B),
               valueColor: const AlwaysStoppedAnimation<Color>(
                 Color(0xFFFB7185),
               ),
             ),
           ),
-          if (scan.activeDamageMutations.isNotEmpty ||
-              scan.activeBehavioralMutation != null) ...[
-            const SizedBox(height: 5.0),
-            Wrap(
-              spacing: 6.0,
-              runSpacing: 4.0,
-              children: [
-                for (final id in scan.activeDamageMutations)
-                  ActionChip(
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: const Color(0xFF2B1220),
-                    side: const BorderSide(color: Color(0xAAFB7185)),
-                    label: Text(
-                      MutationCatalog.damageSpec(id).displayName,
-                      style: const TextStyle(
-                        color: Color(0xFFFECDD3),
-                        fontSize: 10.0,
-                        fontWeight: FontWeight.w700,
-                      ),
+          if (hasMutations) ...[
+            const SizedBox(height: 4.0),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final id in scan.activeDamageMutations) ...[
+                    _MutationBadgePill(
+                      label: MutationCatalog.damageSpec(id).displayName,
+                      bgColor: const Color(0xFF2B1220),
+                      borderColor: const Color(0xAAFB7185),
+                      textColor: const Color(0xFFFECDD3),
+                      onTap: () => onTapDamageChip(id),
                     ),
-                    onPressed: () => onTapDamageChip(id),
-                  ),
-                if (scan.activeBehavioralMutation != null)
-                  ActionChip(
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: const Color(0xFF281238),
-                    side: const BorderSide(color: Color(0xAAE879F9)),
-                    label: Text(
-                      MutationCatalog.behavioralSpec(
+                    const SizedBox(width: 5.0),
+                  ],
+                  if (scan.activeBehavioralMutation != null)
+                    _MutationBadgePill(
+                      label: MutationCatalog.behavioralSpec(
                         scan.activeBehavioralMutation!,
                       ).displayName,
-                      style: const TextStyle(
-                        color: Color(0xFFF5D0FE),
-                        fontSize: 10.0,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      bgColor: const Color(0xFF281238),
+                      borderColor: const Color(0xAAE879F9),
+                      textColor: const Color(0xFFF5D0FE),
+                      onTap: () =>
+                          onTapBehavioralChip(scan.activeBehavioralMutation!),
                     ),
-                    onPressed: () =>
-                        onTapBehavioralChip(scan.activeBehavioralMutation!),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _MutationBadgePill extends StatelessWidget {
+  const _MutationBadgePill({
+    required this.label,
+    required this.bgColor,
+    required this.borderColor,
+    required this.textColor,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color bgColor;
+  final Color borderColor;
+  final Color textColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(6.0),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6.0),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7.0, vertical: 2.5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6.0),
+            border: Border.all(color: borderColor, width: 1.0),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 5.0,
+                height: 5.0,
+                decoration: BoxDecoration(
+                  color: borderColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 4.0),
+              Text(
+                label,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -679,10 +824,10 @@ class _XpProgressBar extends StatelessWidget {
         ? const Color(0xFFFFD166)
         : const Color(0xFF38BDF8);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
+      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
       decoration: BoxDecoration(
-        color: const Color(0xB80A1328),
-        borderRadius: BorderRadius.circular(10.0),
+        color: const Color(0xFF0A1226),
+        borderRadius: BorderRadius.circular(8.0),
         border: Border.all(
           color: accent.withValues(alpha: fusionReady ? 0.9 : 0.4),
         ),
@@ -693,7 +838,7 @@ class _XpProgressBar extends StatelessWidget {
             'LV.${state.playerLevel}',
             style: TextStyle(
               color: accent,
-              fontSize: 10.5,
+              fontSize: 10.0,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -703,7 +848,7 @@ class _XpProgressBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(4.0),
               child: LinearProgressIndicator(
                 value: state.xpProgress,
-                minHeight: 5.0,
+                minHeight: 4.5,
                 backgroundColor: const Color(0xFF1E293B),
                 valueColor: AlwaysStoppedAnimation<Color>(accent),
               ),
@@ -718,7 +863,7 @@ class _XpProgressBar extends StatelessWidget {
               color: fusionReady
                   ? const Color(0xFFFFD166)
                   : const Color(0xFF94A3B8),
-              fontSize: 10.0,
+              fontSize: 9.5,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -748,7 +893,7 @@ class _VitalBadge extends StatelessWidget {
           '$label ',
           style: TextStyle(
             color: color.withValues(alpha: 0.78),
-            fontSize: 10.5,
+            fontSize: 10.0,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -756,7 +901,7 @@ class _VitalBadge extends StatelessWidget {
           '$value',
           style: TextStyle(
             color: color,
-            fontSize: 12.0,
+            fontSize: 11.5,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -773,7 +918,7 @@ class _SynergyCalloutPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 3.5),
       decoration: BoxDecoration(
         color: const Color(0xDD1A1438),
         borderRadius: BorderRadius.circular(14.0),
@@ -783,7 +928,7 @@ class _SynergyCalloutPill extends StatelessWidget {
         label,
         style: const TextStyle(
           color: Color(0xFFFFD166),
-          fontSize: 11.0,
+          fontSize: 10.5,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.6,
         ),
@@ -801,36 +946,82 @@ class _TurretSlotStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final turrets = game.equippedTurrets;
+    final fusedSlots = <int>{
+      for (final link in game.activeFusionSlotLinks) ...<int>[
+        link.slotA,
+        link.slotB,
+      ],
+    };
+
     return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
       children: List<Widget>.generate(4, (slot) {
         final turret = turrets[slot];
+        final isFused = fusedSlots.contains(slot);
         final accent = turret == null
             ? const Color(0xFF475569)
             : AegisHiveGame.colorForElement(turret.definition.element);
-        final label = turret == null
-            ? 'T${slot + 1}'
-            : '${turret.definition.shortCode} Lv.${turret.level}';
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3.0),
-          child: OutlinedButton(
-            onPressed: () => onSelectSlot(slot),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: const Color(0xCC0A1328),
-              foregroundColor: accent,
-              side: BorderSide(color: accent.withValues(alpha: 0.85)),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              minimumSize: const Size(58.0, 28.0),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 7.0,
-                vertical: 3.0,
-              ),
-            ),
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11.0,
-                fontWeight: FontWeight.w700,
+        final borderColor = isFused
+            ? const Color(0xDDFFD166)
+            : accent.withValues(alpha: turret == null ? 0.45 : 0.85);
+
+        return Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2.5),
+            child: Material(
+              color: turret == null
+                  ? const Color(0xFF0A1124)
+                  : const Color(0xFF0D1B36),
+              borderRadius: BorderRadius.circular(8.0),
+              child: InkWell(
+                onTap: () => onSelectSlot(slot),
+                borderRadius: BorderRadius.circular(8.0),
+                child: Container(
+                  height: 30.0,
+                  padding: const EdgeInsets.symmetric(horizontal: 5.0),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8.0),
+                    border: Border.all(
+                      color: borderColor,
+                      width: isFused ? 1.4 : 1.0,
+                    ),
+                  ),
+                  child: turret == null
+                      ? Center(
+                          child: Text(
+                            '+ T${slot + 1}',
+                            style: const TextStyle(
+                              color: Color(0xFF64748B),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      : FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              WeaponGlyph(
+                                weaponId: turret.definition.id,
+                                accentColor: accent,
+                                size: 17.0,
+                                isJammed: turret.isJammed,
+                              ),
+                              const SizedBox(width: 4.0),
+                              Text(
+                                '${turret.definition.shortCode} Lv.${turret.level}',
+                                style: TextStyle(
+                                  color: isFused
+                                      ? const Color(0xFFFFE58F)
+                                      : accent,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
               ),
             ),
           ),
@@ -858,60 +1049,87 @@ class _BottomThumbBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        _UltimateThumbButton(
-          ult: state.overdriveUlt,
-          accent: const Color(0xFF38BDF8),
-          onPressed: onTriggerOverdrive,
+        Expanded(
+          flex: 3,
+          child: _UltimateThumbButton(
+            ult: state.overdriveUlt,
+            icon: Icons.bolt_rounded,
+            accent: const Color(0xFF38BDF8),
+            onPressed: onTriggerOverdrive,
+          ),
         ),
         const SizedBox(width: 6.0),
         Expanded(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
+          flex: 4,
+          child: Material(
+            color: const Color(0xFF0E1D3A),
+            borderRadius: BorderRadius.circular(12.0),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                FilledButton.tonal(
-                  onPressed: onCyclePriority,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xDD0E1D3A),
-                    foregroundColor: const Color(0xFF9EE8FF),
-                    side: const BorderSide(color: Color(0x8838BDF8)),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12.0,
-                      vertical: 10.0,
-                    ),
-                  ),
-                  child: Text(
-                    'TARGET: ${state.targetPriority.displayName.toUpperCase()}',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.6,
+                Expanded(
+                  child: InkWell(
+                    onTap: onCyclePriority,
+                    borderRadius: BorderRadius.circular(12.0),
+                    child: Container(
+                      height: 34.0,
+                      padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12.0),
+                        border: Border.all(color: const Color(0x8838BDF8)),
+                      ),
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.gps_fixed_rounded,
+                                size: 13.0,
+                                color: Color(0xFF9EE8FF),
+                              ),
+                              const SizedBox(width: 4.0),
+                              Text(
+                                'TARGET: ${state.targetPriority.displayName.toUpperCase()}',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: const TextStyle(
+                                  color: Color(0xFF9EE8FF),
+                                  fontSize: 11.0,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
                 if (state.forcedTargetEnemyId != null) ...[
-                  const SizedBox(width: 6.0),
-                  OutlinedButton(
-                    onPressed: onClearFocus,
-                    style: OutlinedButton.styleFrom(
-                      backgroundColor: const Color(0xDD2B210B),
-                      foregroundColor: const Color(0xFFFFD166),
-                      side: const BorderSide(color: Color(0xAAFFD166)),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10.0,
-                        vertical: 10.0,
+                  const SizedBox(width: 4.0),
+                  InkWell(
+                    onTap: onClearFocus,
+                    borderRadius: BorderRadius.circular(10.0),
+                    child: Container(
+                      height: 34.0,
+                      padding: const EdgeInsets.symmetric(horizontal: 7.0),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2B210B),
+                        borderRadius: BorderRadius.circular(10.0),
+                        border: Border.all(color: const Color(0xAAFFD166)),
                       ),
-                    ),
-                    child: const Text(
-                      'FOCUS',
-                      style: TextStyle(
-                        fontSize: 11.0,
-                        fontWeight: FontWeight.w800,
+                      child: const Center(
+                        child: Text(
+                          'FOCUS',
+                          style: TextStyle(
+                            color: Color(0xFFFFD166),
+                            fontSize: 10.0,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -921,10 +1139,14 @@ class _BottomThumbBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6.0),
-        _UltimateThumbButton(
-          ult: state.orbitalUlt,
-          accent: const Color(0xFF34D399),
-          onPressed: onTriggerOrbital,
+        Expanded(
+          flex: 3,
+          child: _UltimateThumbButton(
+            ult: state.orbitalUlt,
+            icon: Icons.health_and_safety_rounded,
+            accent: const Color(0xFF34D399),
+            onPressed: onTriggerOrbital,
+          ),
         ),
       ],
     );
@@ -934,61 +1156,82 @@ class _BottomThumbBar extends StatelessWidget {
 class _UltimateThumbButton extends StatelessWidget {
   const _UltimateThumbButton({
     required this.ult,
+    required this.icon,
     required this.accent,
     required this.onPressed,
   });
 
   final UltimateState ult;
+  final IconData icon;
   final Color accent;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final ready = ult.isReady;
-    return InkWell(
-      onTap: ready ? onPressed : null,
-      borderRadius: BorderRadius.circular(14.0),
-      child: Container(
-        width: 84.0,
-        padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 6.0),
-        decoration: BoxDecoration(
-          color: ready ? const Color(0xDD0E2242) : const Color(0x990A1328),
-          borderRadius: BorderRadius.circular(14.0),
-          border: Border.all(
-            color: ready ? accent : const Color(0x4464748B),
-            width: ready ? 1.5 : 1.0,
+    return Material(
+      color: ready ? const Color(0xFF0E2242) : const Color(0xFF0A1328),
+      borderRadius: BorderRadius.circular(12.0),
+      child: InkWell(
+        onTap: ready ? onPressed : null,
+        borderRadius: BorderRadius.circular(12.0),
+        child: Container(
+          height: 34.0,
+          padding: const EdgeInsets.symmetric(horizontal: 7.0),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12.0),
+            border: Border.all(
+              color: ready ? accent : const Color(0x4464748B),
+              width: ready ? 1.4 : 1.0,
+            ),
           ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: 16.0,
-              height: 16.0,
-              child: CircularProgressIndicator(
-                value: ult.cooldownProgress,
-                strokeWidth: 2.5,
-                backgroundColor: const Color(0xFF1E293B),
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  ready ? accent : const Color(0xFF64748B),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 18.0,
+                height: 18.0,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CircularProgressIndicator(
+                      value: ult.cooldownProgress,
+                      strokeWidth: 2.2,
+                      backgroundColor: const Color(0xFF1E293B),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        ready ? accent : const Color(0xFF64748B),
+                      ),
+                    ),
+                    Icon(
+                      icon,
+                      size: 11.0,
+                      color: ready ? accent : const Color(0xFF64748B),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            const SizedBox(width: 5.0),
-            Flexible(
-              child: Text(
-                ready
-                    ? ult.shortLabel
-                    : '${ult.remainingCooldownSeconds.ceil()}s',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: ready ? accent : const Color(0xFF94A3B8),
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w800,
+              const SizedBox(width: 5.0),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    ready
+                        ? ult.shortLabel
+                        : '${ult.remainingCooldownSeconds.ceil()}s',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: ready ? accent : const Color(0xFF94A3B8),
+                      fontSize: 10.0,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

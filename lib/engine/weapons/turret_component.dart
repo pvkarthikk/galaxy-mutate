@@ -12,6 +12,7 @@ import '../entities/enemy_component.dart';
 import '../vfx/beam_vfx_component.dart';
 import '../vfx/hazard_zone_component.dart';
 import '../vfx/pooled_projectile_component.dart';
+import '../vfx/weapon_art_renderer.dart';
 
 /// Mounted turret on one of the 4 Fortress Dome sockets (`T1..T4`).
 class TurretComponent extends PositionComponent
@@ -25,12 +26,10 @@ class TurretComponent extends PositionComponent
        _level = level.clamp(1, 5),
        super(
          position: _slotVector(slotIndex),
-         size: Vector2.all(34.0),
+         size: Vector2.all(36.0),
          anchor: Anchor.center,
          priority: 19,
-       ) {
-    _rebuildLabelPainter();
-  }
+       );
 
   /// Dome turret socket index (`0..3`).
   final int slotIndex;
@@ -40,6 +39,9 @@ class TurretComponent extends PositionComponent
   double _cooldownSeconds = 0.0;
   double _jamRemainingSeconds = 0.0;
   double _sweepPhase = 0.0;
+  double _aimAngle = 0.0;
+  double _recoilOffset = 0.0;
+  double _muzzleFlashTimer = 0.0;
   String? _focusTargetId;
   int _focusRampStacks = 0;
 
@@ -55,13 +57,10 @@ class TurretComponent extends PositionComponent
   /// Whether this turret is currently jammed by an EMP effect.
   bool get isJammed => _jamRemainingSeconds > 0;
 
-  late TextPainter _codePainter;
-
-  final Paint _basePaint = Paint()..color = const Color(0xFF0F2142);
+  final Paint _socketGlowPaint = Paint()..style = PaintingStyle.fill;
   final Paint _ringPaint = Paint()
     ..style = PaintingStyle.stroke
-    ..strokeWidth = 2.0;
-  final Paint _barrelPaint = Paint()..strokeWidth = 3.2;
+    ..strokeWidth = 1.6;
   final Paint _pipPaint = Paint();
 
   static Vector2 _slotVector(int index) {
@@ -69,28 +68,15 @@ class TurretComponent extends PositionComponent
     return Vector2(pos.x, pos.y);
   }
 
-  void _rebuildLabelPainter() {
-    _codePainter = TextPainter(
-      text: TextSpan(
-        text: _definition.shortCode,
-        style: TextStyle(
-          color: AegisHiveGame.colorForElement(_definition.element),
-          fontSize: 9.0,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-  }
-
   /// Replaces the mounted weapon with [nextDefinition] at [level].
   void setWeapon(WeaponDefinition nextDefinition, {int level = 1}) {
     _definition = nextDefinition;
     _level = level.clamp(1, 5);
     _cooldownSeconds = 0.0;
+    _recoilOffset = 0.0;
+    _muzzleFlashTimer = 0.0;
     _focusTargetId = null;
     _focusRampStacks = 0;
-    _rebuildLabelPainter();
   }
 
   /// Upgrades the mounted weapon by 1 level up to Lv.5.
@@ -111,6 +97,12 @@ class TurretComponent extends PositionComponent
   void update(double dt) {
     super.update(dt);
     _sweepPhase += dt;
+    if (_recoilOffset > 0) {
+      _recoilOffset = math.max(0.0, _recoilOffset - 28.0 * dt);
+    }
+    if (_muzzleFlashTimer > 0) {
+      _muzzleFlashTimer = math.max(0.0, _muzzleFlashTimer - dt);
+    }
 
     if (_jamRemainingSeconds > 0) {
       _jamRemainingSeconds = math.max(0.0, _jamRemainingSeconds - dt);
@@ -125,9 +117,6 @@ class TurretComponent extends PositionComponent
       0.0,
       _cooldownSeconds - dt * game.fireRateMultiplier,
     );
-    if (_cooldownSeconds > 0) {
-      return;
-    }
 
     var target = game.selectCurrentTarget();
     if (target == null &&
@@ -136,6 +125,24 @@ class TurretComponent extends PositionComponent
             _definition.id == WeaponId.prismLaser)) {
       target = _nearestCloakedEnemy();
     }
+
+    if (target != null && target.position.distanceTo(position) <= stats.range) {
+      final desiredAngle =
+          (math.atan2(
+                    target.position.y - position.y,
+                    target.position.x - position.x,
+                  ) +
+                  math.pi / 2)
+              .clamp(-1.35, 1.35);
+      _aimAngle += (desiredAngle - _aimAngle) * math.min(1.0, dt * 10.0);
+    } else {
+      _aimAngle += (0.0 - _aimAngle) * math.min(1.0, dt * 3.0);
+    }
+
+    if (_cooldownSeconds > 0) {
+      return;
+    }
+
     if (target == null) {
       _focusTargetId = null;
       _focusRampStacks = 0;
@@ -154,6 +161,9 @@ class TurretComponent extends PositionComponent
     final s = stats;
     final dir = (primaryTarget.position - position).normalized();
     final baseAngle = math.atan2(dir.y, dir.x);
+    _aimAngle = (baseAngle + math.pi / 2).clamp(-1.35, 1.35);
+    _recoilOffset = 4.0;
+    _muzzleFlashTimer = 0.11;
     final elementColor = AegisHiveGame.colorForElement(_definition.element);
 
     switch (_definition.deliveryKind) {
@@ -369,6 +379,7 @@ class TurretComponent extends PositionComponent
         color: elementColor,
         strokeWidth: 2.8,
         durationSeconds: 0.16,
+        jagged: true,
       ),
     );
   }
@@ -398,6 +409,7 @@ class TurretComponent extends PositionComponent
           color: elementColor,
           strokeWidth: 4.0,
           durationSeconds: 0.22,
+          jagged: true,
         ),
       );
       game.world.add(
@@ -678,29 +690,41 @@ class TurretComponent extends PositionComponent
         ? const Color(0xFF64748B)
         : AegisHiveGame.colorForElement(_definition.element);
 
-    _ringPaint.color = color;
-    _barrelPaint.color = color;
-
-    canvas.drawLine(center, Offset(center.dx, center.dy - 17.0), _barrelPaint);
-    canvas.drawCircle(center, 13.0, _basePaint);
-    canvas.drawCircle(center, 13.0, _ringPaint);
-
-    _codePainter.paint(
-      canvas,
-      Offset(
-        center.dx - _codePainter.width / 2,
-        center.dy - _codePainter.height / 2,
-      ),
+    // Subtle glowing elemental recess beneath turret socket.
+    canvas.drawCircle(
+      center,
+      16.0,
+      _socketGlowPaint..color = color.withValues(alpha: 0.14),
     );
+    _ringPaint.color = (_level >= 2 && !isJammed)
+        ? Color.lerp(color, const Color(0xFFFFD166), 0.45)!
+        : color.withValues(alpha: 0.72);
+    canvas.drawCircle(center, 15.2, _ringPaint);
 
-    // Draw 1..5 level indicator pips beneath turret socket.
-    final totalWidth = (_level - 1) * 5.0;
+    // Rotated, recoiling mechanical turret weapon assembly.
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(_aimAngle);
+    WeaponArtRenderer.drawTurretWeapon(
+      canvas,
+      weaponId: _definition.id,
+      accentColor: color,
+      radius: 14.5,
+      timeSeconds: _sweepPhase,
+      recoilOffset: _recoilOffset,
+      muzzleFlash: (_muzzleFlashTimer / 0.11).clamp(0.0, 1.0),
+      isJammed: isJammed,
+    );
+    canvas.restore();
+
+    // Draw 1..5 golden upgrade pips cleanly below turret socket.
+    final totalWidth = (_level - 1) * 5.2;
     final startX = center.dx - totalWidth / 2;
     _pipPaint.color = const Color(0xFFFFD166);
     for (var i = 0; i < _level; i++) {
       canvas.drawCircle(
-        Offset(startX + i * 5.0, center.dy + 17.0),
-        1.7,
+        Offset(startX + i * 5.2, center.dy + 17.5),
+        1.8,
         _pipPaint,
       );
     }

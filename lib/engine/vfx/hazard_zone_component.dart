@@ -188,43 +188,185 @@ class HazardZoneComponent extends PositionComponent
   @override
   void render(Canvas canvas) {
     final center = Offset(size.x / 2, size.y / 2);
-    final lifeRatio = (1.0 - _age / durationSeconds).clamp(0.15, 1.0);
+    final fadeOut = (durationSeconds - _age).clamp(0.0, 0.45) / 0.45;
+    final fadeIn = (_age / 0.14).clamp(0.0, 1.0);
+    final lifeAlpha = (fadeIn * fadeOut).clamp(0.0, 1.0);
+    final seed = (position.x * 0.13 + position.y * 0.29);
 
     switch (kind) {
       case HazardZoneKind.shrapnelMine:
-        final pulse = 0.7 + 0.3 * math.sin(_age * 10.0);
-        _fillPaint.color = const Color(0xFF60A5FA).withValues(alpha: 0.35);
-        _strokePaint.color = const Color(0xFFBFDBFE).withValues(alpha: pulse);
-        canvas.drawCircle(center, 10.0, _fillPaint);
-        canvas.drawCircle(center, 10.0, _strokePaint);
+        final pulse = 0.65 + 0.35 * math.sin(_age * 11.0);
+        // Subtle dashed trigger envelope.
+        _strokePaint
+          ..color = const Color(0xFF60A5FA).withValues(alpha: 0.22 * lifeAlpha)
+          ..strokeWidth = 1.0;
+        for (var i = 0; i < 6; i++) {
+          final theta = i * (math.pi / 3) + _age * 0.7;
+          canvas.drawArc(
+            Rect.fromCircle(center: center, radius: radius * 0.48),
+            theta,
+            0.35,
+            false,
+            _strokePaint,
+          );
+        }
+        // 6 protruding mine spikes.
+        _strokePaint
+          ..color = const Color(0xFFBFDBFE).withValues(alpha: 0.90 * lifeAlpha)
+          ..strokeWidth = 1.6;
+        for (var i = 0; i < 6; i++) {
+          final theta = i * (math.pi / 3) + _age * 0.9;
+          canvas.drawLine(
+            Offset(
+              center.dx + math.cos(theta) * 6.5,
+              center.dy + math.sin(theta) * 6.5,
+            ),
+            Offset(
+              center.dx + math.cos(theta) * 11.5,
+              center.dy + math.sin(theta) * 11.5,
+            ),
+            _strokePaint,
+          );
+        }
+        // Metallic hexagonal casing + pulsing armed red beacon core.
+        final hex = Path();
+        for (var i = 0; i < 6; i++) {
+          final theta = i * (math.pi / 3) + _age * 0.9;
+          final p = Offset(
+            center.dx + math.cos(theta) * 7.8,
+            center.dy + math.sin(theta) * 7.8,
+          );
+          if (i == 0) {
+            hex.moveTo(p.dx, p.dy);
+          } else {
+            hex.lineTo(p.dx, p.dy);
+          }
+        }
+        hex.close();
+        canvas.drawPath(
+          hex,
+          _fillPaint
+            ..shader = null
+            ..color = const Color(0xFF1E3A5F)
+                .withValues(alpha: 0.92 * lifeAlpha),
+        );
+        canvas.drawPath(hex, _strokePaint..strokeWidth = 1.2);
         canvas.drawCircle(
           center,
-          3.5,
-          _fillPaint..color = const Color(0xFFEF4444),
+          3.2,
+          _fillPaint
+            ..shader = null
+            ..color = const Color(0xFFEF4444)
+                .withValues(alpha: pulse * lifeAlpha),
         );
+
       case HazardZoneKind.napalmZone:
-        _fillPaint.color = const Color(0xFFFB923C)
-            .withValues(alpha: 0.22 * lifeRatio);
-        _strokePaint.color = const Color(0xFFF97316)
-            .withValues(alpha: 0.65 * lifeRatio);
-        canvas.drawCircle(center, radius, _fillPaint);
-        canvas.drawCircle(center, radius, _strokePaint);
+        // Soft atmospheric radial plasma ember pool (zero harsh circle border).
+        final poolRect = Rect.fromCircle(center: center, radius: radius);
+        final poolShader = RadialGradient(
+          colors: [
+            Color.fromRGBO(255, 160, 64, 0.28 * lifeAlpha),
+            Color.fromRGBO(249, 115, 22, 0.14 * lifeAlpha),
+            Color.fromRGBO(249, 115, 22, 0.0),
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(poolRect);
+        canvas.drawCircle(center, radius, _fillPaint..shader = poolShader);
+        _fillPaint.shader = null;
+
+        // Animated shimmering embers & rising sparks inside the molten pool.
+        for (var i = 0; i < 6; i++) {
+          final theta =
+              seed + i * (math.pi / 3) + _age * (i.isEven ? 0.6 : -0.5);
+          final radialT = ((_age * 0.75 + i * 0.19) % 1.0);
+          final dist = radius * (0.22 + 0.62 * radialT);
+          final sparkAlpha =
+              (1.0 - radialT) *
+              (0.65 + 0.35 * math.sin(_age * 12.0 + i)) *
+              lifeAlpha;
+          final px = center.dx + math.cos(theta) * dist;
+          final py = center.dy + math.sin(theta) * dist - radialT * 5.0;
+          canvas.drawCircle(
+            Offset(px, py),
+            1.6 + (1.0 - radialT) * 1.4,
+            _fillPaint
+              ..color =
+                  (i.isEven ? const Color(0xFFFFD166) : const Color(0xFFFF6B35))
+                      .withValues(alpha: sparkAlpha),
+          );
+        }
+
       case HazardZoneKind.gravityWell:
-        _fillPaint.color = const Color(0xFF7C3AED)
-            .withValues(alpha: 0.20 * lifeRatio);
-        _strokePaint.color = const Color(0xFFC084FC)
-            .withValues(alpha: 0.72 * lifeRatio);
-        canvas.drawCircle(center, radius, _fillPaint);
-        canvas.drawCircle(center, radius, _strokePaint);
+        // Cosmic gravitational lensing gradient + rotating spiral accretion arms.
+        final wellRect = Rect.fromCircle(center: center, radius: radius);
+        final wellShader = RadialGradient(
+          colors: [
+            Color.fromRGBO(124, 58, 237, 0.34 * lifeAlpha),
+            Color.fromRGBO(167, 139, 250, 0.14 * lifeAlpha),
+            Color.fromRGBO(124, 58, 237, 0.0),
+          ],
+          stops: const [0.0, 0.58, 1.0],
+        ).createShader(wellRect);
+        canvas.drawCircle(center, radius, _fillPaint..shader = wellShader);
+        _fillPaint.shader = null;
+
+        // 3 Rotating curved spiral accretion arcs drawing inward.
+        _strokePaint.strokeCap = StrokeCap.round;
+        for (var i = 0; i < 3; i++) {
+          final baseAngle = _age * 3.8 + i * (2 * math.pi / 3);
+          _strokePaint
+            ..color = const Color(0xFFC084FC)
+                .withValues(alpha: 0.68 * lifeAlpha)
+            ..strokeWidth = 1.6;
+          canvas.drawArc(
+            Rect.fromCircle(center: center, radius: radius * 0.72),
+            baseAngle,
+            1.25,
+            false,
+            _strokePaint,
+          );
+          _strokePaint
+            ..color = const Color(0xFFE9D5FF)
+                .withValues(alpha: 0.78 * lifeAlpha)
+            ..strokeWidth = 1.2;
+          canvas.drawArc(
+            Rect.fromCircle(center: center, radius: radius * 0.42),
+            baseAngle + 0.55,
+            1.35,
+            false,
+            _strokePaint,
+          );
+        }
+
+        // 6 Inward-spiraling cosmic dust motes.
+        for (var i = 0; i < 6; i++) {
+          final progress = (_age * 0.9 + i * 0.17) % 1.0;
+          final dist = radius * 0.92 * (1.0 - progress);
+          final theta = _age * 5.2 + i * (math.pi / 3) + progress * 2.2;
+          final px = center.dx + math.cos(theta) * dist;
+          final py = center.dy + math.sin(theta) * dist;
+          canvas.drawCircle(
+            Offset(px, py),
+            1.6,
+            _fillPaint
+              ..color = const Color(0xFFEDE9FE)
+                  .withValues(alpha: (1.0 - progress) * 0.85 * lifeAlpha),
+          );
+        }
+
+        // Deep singularity event-horizon orb & violet photon ring.
         canvas.drawCircle(
           center,
-          radius * 0.45,
-          _strokePaint..color = const Color(0xFFE9D5FF).withValues(alpha: 0.8),
+          7.5,
+          _fillPaint
+            ..color = const Color(0xFF060212).withValues(alpha: lifeAlpha),
         );
         canvas.drawCircle(
           center,
-          7.0,
-          _fillPaint..color = const Color(0xFF090514),
+          7.5,
+          _strokePaint
+            ..color = const Color(0xFFE9D5FF).withValues(alpha: 0.9 * lifeAlpha)
+            ..strokeWidth = 1.4,
         );
     }
   }
