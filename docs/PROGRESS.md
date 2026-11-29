@@ -42,7 +42,12 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
   - `lib/engine/`: Auto-draft pause/resume loop, Overdrive fire-rate scaling, Orbital EMP execution, and `2x` speed scaling across all Flame components
   - `lib/ui/`: Full 9:16 `CombatHudOverlay` (Top bar with Pause/Wave/`1x-2x`/Vitals, Hive Scan bar + tappable Mutation Resistance/Weakness chips, XP/Fusion Ready bar, bottom thumb zone Ultimates + Target Priority) and `CardDraftModal` with `REROLL`
   - Verification Gate: Domain tests for Counter Slot guarantee across all 9 mutations, Gold Fusion unlock, rerolls & Ultimates; `flame_test` pause/resume/speed/Ultimates tests; full Combat HUD & Draft widget tests; `flutter build apk --debug`
-- [ ] **Phase 6: Local Persistence, 0–2 Run Progression & Combo Codex**
+- [x] **Phase 6: Local Persistence, 0–2 Run Progression & Combo Codex**
+  - `lib/data/save_repository.dart` & `local_json_save_repository.dart`: Offline atomic JSON save/load (`.tmp` write + atomic rename) with schema validation & `.corrupt` quarantine fallback
+  - `lib/domain/progression/`: 15 scaled `StageCatalog` stages, permanent Scrap upgrades (`domeMaxHp`, `shieldRegen`, `guardianDamage`, `startingRerolls`), 6 equippable `ChipId`s (max 3 equipped), 5 starter + Blueprint-unlockable weapons, `RunOutcomeSummary` (100% Scrap & Blueprint retention on defeat), and `ComboCodexView`
+  - Engine & combat integration: Stage HP/damage/scrap scaling, boss Blueprint drops & boss-kill heal Chip, Scrap Magnet / Catalyst / Overcharge / Adaptive Core modifiers, and end-of-run summary emission
+  - `lib/ui/combo_codex_screen.dart`: Interactive 10×10 Combo Codex grid (`X / 45`) displaying Trigger × Payload combo details on tap
+  - Verification Gate: Economy & Codex unit tests, `LocalJsonSaveRepository` atomic round-trip & corruption recovery tests, `ComboCodexScreen` widget test, `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, and `flutter test`
 - [ ] **Phase 7: Ephemeral Session-Only God Mode ("Combo Lab")**
 - [ ] **Phase 8: Complete 5-Screen Flow, Post-Run Debrief & Game Feel Polish**
 - [ ] **Phase 9: Headless Balance Simulation, Full Regression & Release APK**

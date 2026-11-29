@@ -10,6 +10,7 @@ class SpawnInstruction {
     required this.archetype,
     required this.waveNumber,
     required this.hpMultiplier,
+    this.damageMultiplier = 1.0,
     required this.normalizedX,
   });
 
@@ -21,6 +22,9 @@ class SpawnInstruction {
 
   /// HP multiplier to scale the archetype's base HP.
   final double hpMultiplier;
+
+  /// Dome-damage multiplier to scale enemy attacks.
+  final double damageMultiplier;
 
   /// Normalized horizontal lane position in `[0.0, 1.0]`.
   final double normalizedX;
@@ -92,6 +96,7 @@ class StageDirector {
               archetype: group.archetype,
               waveNumber: wave.waveNumber,
               hpMultiplier: wave.hpMultiplier,
+              damageMultiplier: wave.damageMultiplier,
               normalizedX: _pickNormalizedX(group.archetype),
             ),
           );

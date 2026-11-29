@@ -84,6 +84,30 @@ class WeaponPairKey {
 
   const WeaponPairKey._(this.first, this.second);
 
+  /// Parses a serialized `'<first>__<second>'` string into a canonical key,
+  /// or returns `null` if malformed or both halves are identical.
+  static WeaponPairKey? tryParse(String raw) {
+    final parts = raw.split('__');
+    if (parts.length != 2) {
+      return null;
+    }
+    final first = _findWeaponByName(parts[0]);
+    final second = _findWeaponByName(parts[1]);
+    if (first == null || second == null || first == second) {
+      return null;
+    }
+    return WeaponPairKey(first, second);
+  }
+
+  static WeaponId? _findWeaponByName(String name) {
+    for (final weapon in WeaponId.values) {
+      if (weapon.name == name) {
+        return weapon;
+      }
+    }
+    return null;
+  }
+
   /// Weapon with the lower enum index.
   final WeaponId first;
 

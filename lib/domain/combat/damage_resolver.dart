@@ -9,8 +9,13 @@ import 'status_effect.dart';
 class DamageResolver {
   /// Creates a [DamageResolver] with optional [random], [reactionEngine], and
   /// [hiveEngine].
-  DamageResolver({math.Random? random, this.reactionEngine, this.hiveEngine})
-    : _random = random ?? math.Random();
+  DamageResolver({
+    math.Random? random,
+    this.reactionEngine,
+    this.hiveEngine,
+    this.reactionDamageMultiplier = 1.0,
+    this.counterWeaknessBonusMultiplier = 1.0,
+  }) : _random = random ?? math.Random();
 
   /// Bonus crit probability granted by [StatusTag.marked].
   static const double markedCritBonus = 0.20;
@@ -28,6 +33,12 @@ class DamageResolver {
 
   /// Optional 2-axis Hive evolution engine applying resistance/weakness math.
   final HiveEvolutionEngine? hiveEngine;
+
+  /// Meta-progression scalar applied to Layer-1 reaction bonus damage.
+  final double reactionDamageMultiplier;
+
+  /// Bonus damage scalar applied when hitting an active mutation weakness.
+  final double counterWeaknessBonusMultiplier;
 
   /// Resolves [request] against [targetCurrentHp] and [targetStatuses],
   /// evaluates cross-element reactions, applies status tags, and emits [HitEvent].
@@ -66,6 +77,10 @@ class DamageResolver {
     }
     if (hiveEngine != null) {
       damage *= hiveEngine!.damageMultiplierFor(request.element);
+      if (counterWeaknessBonusMultiplier > 1.0 &&
+          hiveEngine!.isWeaknessElement(request.element)) {
+        damage *= counterWeaknessBonusMultiplier;
+      }
     }
 
     var triggeredReactions = const <ElementReactionTrigger>[];
@@ -78,6 +93,7 @@ class DamageResolver {
         elapsedTimeSeconds: elapsedTimeSeconds,
         x: request.targetX,
         y: request.targetY,
+        reactionDamageMultiplier: reactionDamageMultiplier,
       );
       for (final reaction in triggeredReactions) {
         damage += reaction.bonusDamage;

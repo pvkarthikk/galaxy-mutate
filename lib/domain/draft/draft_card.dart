@@ -96,6 +96,7 @@ class DraftContext {
     required this.activeDamageMutations,
     required this.activeBehavioralMutation,
     required this.remainingRerolls,
+    this.unlockedWeapons,
   });
 
   /// Currently mounted turrets keyed by dome slot (`0..3`).
@@ -115,4 +116,7 @@ class DraftContext {
 
   /// Free rerolls available to the player.
   final int remainingRerolls;
+
+  /// Unlocked weapons eligible for new turret drafts, or `null` for all 10.
+  final Set<WeaponId>? unlockedWeapons;
 }

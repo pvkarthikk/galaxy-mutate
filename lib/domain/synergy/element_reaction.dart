@@ -240,6 +240,7 @@ class ElementReactionEngine {
     required double elapsedTimeSeconds,
     required double x,
     required double y,
+    double reactionDamageMultiplier = 1.0,
   }) {
     if (existingStatuses.activeTags.isEmpty ||
         baseHitDamage <= 0 ||
@@ -247,6 +248,10 @@ class ElementReactionEngine {
       return const <ElementReactionTrigger>[];
     }
 
+    final safeMult =
+        reactionDamageMultiplier.isFinite && reactionDamageMultiplier > 0
+        ? reactionDamageMultiplier
+        : 1.0;
     final enemyCooldowns = _cooldownsByEnemy.putIfAbsent(
       enemyId,
       () => <ElementReactionId, double>{},
@@ -269,7 +274,7 @@ class ElementReactionEngine {
       }
 
       enemyCooldowns[spec.id] = elapsedTimeSeconds + spec.cooldownSeconds;
-      final rawBonus = baseHitDamage * spec.bonusDamageMultiplier;
+      final rawBonus = baseHitDamage * spec.bonusDamageMultiplier * safeMult;
       final bonusDamage = rawBonus.isFinite ? math.max(4.0, rawBonus) : 0.0;
 
       triggered.add(

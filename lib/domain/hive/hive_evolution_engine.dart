@@ -152,6 +152,16 @@ class HiveEvolutionEngine {
     return mult.clamp(0.15, 3.0);
   }
 
+  /// Whether [element] exploits the weakness of any active Damage Mutation.
+  bool isWeaknessElement(ElementType element) {
+    for (final id in _activeDamageMutations) {
+      if (MutationCatalog.damageSpec(id).weaknessElement == element) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Applies [id] respecting FIFO replacement at `config.maxDamageMutations`.
   void applyDamageMutation(DamageMutationId id) {
     if (config.maxDamageMutations <= 0) {

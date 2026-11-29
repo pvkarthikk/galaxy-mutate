@@ -30,11 +30,14 @@ class RunState {
     required this.forcedTargetEnemyId,
     required this.enemiesDefeated,
     required this.scrapEarned,
+    this.blueprintsEarned = 0,
     required this.xpEarned,
     required this.playerLevel,
     required this.currentLevelXp,
     required this.xpToNextLevel,
     required this.rerollsRemaining,
+    this.infiniteRerolls = false,
+    this.godShieldEnabled = false,
     required this.guardianElement,
     required this.guardianDamageMultiplier,
     required this.gameSpeedMultiplier,
@@ -54,6 +57,8 @@ class RunState {
     int totalWaves = StageWaveCatalog.totalWaves,
     TargetPriority targetPriority = TargetPriority.nearest,
     int startingRerolls = 2,
+    bool infiniteRerolls = false,
+    bool godShieldEnabled = false,
     double baseGuardianDamageMultiplier = 1.0,
   }) {
     return RunState(
@@ -72,11 +77,14 @@ class RunState {
       forcedTargetEnemyId: null,
       enemiesDefeated: 0,
       scrapEarned: 0,
+      blueprintsEarned: 0,
       xpEarned: 0,
       playerLevel: 1,
       currentLevelXp: 0,
       xpToNextLevel: XpProgression.xpRequiredForLevel(1),
       rerollsRemaining: startingRerolls,
+      infiniteRerolls: infiniteRerolls,
+      godShieldEnabled: godShieldEnabled,
       guardianElement: ElementType.kinetic,
       guardianDamageMultiplier: baseGuardianDamageMultiplier,
       gameSpeedMultiplier: 1.0,
@@ -132,6 +140,9 @@ class RunState {
   /// Scrap collected during this run.
   final int scrapEarned;
 
+  /// Weapon Blueprints collected during this run.
+  final int blueprintsEarned;
+
   /// Total experience points collected during this run.
   final int xpEarned;
 
@@ -146,6 +157,12 @@ class RunState {
 
   /// Free card draft rerolls remaining in this run.
   final int rerollsRemaining;
+
+  /// Whether free card draft rerolls are unlimited (God Mode).
+  final bool infiniteRerolls;
+
+  /// Whether Fortress Dome damage immunity is enabled (God Mode).
+  final bool godShieldEnabled;
 
   /// Active elemental affinity of the central Guardian weapon.
   final ElementType guardianElement;
@@ -185,7 +202,7 @@ class RunState {
 
   /// Applies [amount] damage to shield first, overflowing into dome HP.
   RunState applyDomeDamage(double amount) {
-    if (status != RunStatus.active || amount <= 0) {
+    if (status != RunStatus.active || amount <= 0 || godShieldEnabled) {
       return this;
     }
 
@@ -252,19 +269,31 @@ class RunState {
   }
 
   /// Records a defeated enemy's rewards, grants +1 reroll on mini-boss kill,
-  /// and clears Force Focus if it matched.
+  /// optionally heals on boss kill, and clears Force Focus if it matched.
   RunState recordEnemyKill({
     required String enemyId,
     required int xp,
     required int scrap,
+    int blueprints = 0,
     bool isMiniBoss = false,
+    bool isStageBoss = false,
+    bool healOnBossKill = false,
   }) {
     final shouldClearFocus = forcedTargetEnemyId == enemyId;
+    var nextHp = domeHp;
+    var nextShield = domeShield;
+    if (healOnBossKill && (isMiniBoss || isStageBoss)) {
+      nextHp = math.min(domeMaxHp, domeHp + domeMaxHp * 0.25);
+      nextShield = domeMaxShield;
+    }
     return copyWith(
+      domeHp: nextHp,
+      domeShield: nextShield,
       enemiesDefeated: enemiesDefeated + 1,
       xpEarned: xpEarned + xp,
       currentLevelXp: currentLevelXp + xp,
       scrapEarned: scrapEarned + scrap,
+      blueprintsEarned: blueprintsEarned + blueprints,
       rerollsRemaining: rerollsRemaining + (isMiniBoss ? 1 : 0),
       forcedTargetEnemyId: shouldClearFocus ? null : _unset,
     );
@@ -284,12 +313,17 @@ class RunState {
     );
   }
 
-  /// Spends one free reroll if available.
+  /// Spends one free reroll if available and not in [infiniteRerolls] mode.
   RunState decrementReroll() {
-    if (rerollsRemaining <= 0) {
+    if (infiniteRerolls || rerollsRemaining <= 0) {
       return this;
     }
     return copyWith(rerollsRemaining: rerollsRemaining - 1);
+  }
+
+  /// Enables or disables Fortress Dome invulnerability in God Mode.
+  RunState setGodShieldEnabled(bool enabled) {
+    return copyWith(godShieldEnabled: enabled);
   }
 
   /// Applies a Guardian Elemental Ammo draft upgrade.
@@ -386,11 +420,14 @@ class RunState {
     Object? forcedTargetEnemyId = _unset,
     int? enemiesDefeated,
     int? scrapEarned,
+    int? blueprintsEarned,
     int? xpEarned,
     int? playerLevel,
     int? currentLevelXp,
     int? xpToNextLevel,
     int? rerollsRemaining,
+    bool? infiniteRerolls,
+    bool? godShieldEnabled,
     ElementType? guardianElement,
     double? guardianDamageMultiplier,
     double? gameSpeedMultiplier,
@@ -420,11 +457,14 @@ class RunState {
           : forcedTargetEnemyId as String?,
       enemiesDefeated: enemiesDefeated ?? this.enemiesDefeated,
       scrapEarned: scrapEarned ?? this.scrapEarned,
+      blueprintsEarned: blueprintsEarned ?? this.blueprintsEarned,
       xpEarned: xpEarned ?? this.xpEarned,
       playerLevel: playerLevel ?? this.playerLevel,
       currentLevelXp: currentLevelXp ?? this.currentLevelXp,
       xpToNextLevel: xpToNextLevel ?? this.xpToNextLevel,
       rerollsRemaining: rerollsRemaining ?? this.rerollsRemaining,
+      infiniteRerolls: infiniteRerolls ?? this.infiniteRerolls,
+      godShieldEnabled: godShieldEnabled ?? this.godShieldEnabled,
       guardianElement: guardianElement ?? this.guardianElement,
       guardianDamageMultiplier:
           guardianDamageMultiplier ?? this.guardianDamageMultiplier,

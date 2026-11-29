@@ -22,6 +22,9 @@ import '../domain/hive/hive_config.dart';
 import '../domain/hive/hive_evolution_engine.dart';
 import '../domain/hive/mutations.dart';
 import '../domain/hive/telemetry_tracker.dart';
+import '../domain/progression/meta_upgrades.dart';
+import '../domain/progression/run_outcome.dart';
+import '../domain/progression/stage_catalog.dart';
 import '../domain/synergy/element_reaction.dart';
 import '../domain/synergy/fusion_matrix.dart';
 import '../domain/synergy/fusion_models.dart';
@@ -46,13 +49,30 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.autoOpenDraftOnLevelUp = true,
     HiveConfig hiveConfig = const HiveConfig.standard(),
     this.initialLoadout = const <int, ({WeaponId weaponId, int level})>{},
+    this.runModifiers = const RunModifiers.defaults(),
+    Iterable<WeaponPairKey> initialDiscoveredFusions = const <WeaponPairKey>[],
+    this.isGodModeSession = false,
+    this.onRunFinished,
+    this.onComboDiscovered,
   }) : _randomSeed = randomSeed,
+       _initialDiscoveredFusions = Set<WeaponPairKey>.unmodifiable(
+         initialDiscoveredFusions,
+       ),
        hiveEngine = HiveEvolutionEngine(config: hiveConfig),
        draftEngine = CardDraftEngine(
          random: randomSeed == null ? null : math.Random(randomSeed + 31),
        ),
        runStateNotifier = ValueNotifier<RunState>(
-         RunState.initial(stageNumber: stageNumber),
+         RunState.initial(
+           stageNumber: stageNumber,
+           domeMaxHp: runModifiers.domeMaxHp,
+           domeMaxShield: runModifiers.domeMaxShield,
+           shieldRegenPerSecond: runModifiers.shieldRegenPerSecond,
+           startingRerolls: runModifiers.startingRerolls,
+           infiniteRerolls: runModifiers.infiniteRerolls,
+           baseGuardianDamageMultiplier:
+               runModifiers.baseGuardianDamageMultiplier,
+         ),
        ),
        _stageDirector = StageDirector(
          waves: StageWaveCatalog.buildStageWaves(stageNumber: stageNumber),
@@ -70,10 +90,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       random: randomSeed == null ? null : math.Random(randomSeed),
       reactionEngine: reactionEngine,
       hiveEngine: hiveEngine,
+      reactionDamageMultiplier: runModifiers.reactionDamageMultiplier,
+      counterWeaknessBonusMultiplier:
+          runModifiers.counterWeaknessBonusMultiplier,
     );
     discoveryTracker = ComboDiscoveryTracker(
+      initialDiscovered: initialDiscoveredFusions,
       onDiscovery: (event) {
         latestSynergyCallout.value = 'DISCOVERED: ${event.pairName}';
+        onComboDiscovered?.call(event);
       },
     );
     payloadDispatcher = PayloadDispatcher(discoveryTracker: discoveryTracker);
@@ -100,6 +125,21 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Optional initial turret loadout equipped during [onLoad].
   final Map<int, ({WeaponId weaponId, int level})> initialLoadout;
+
+  /// Meta-progression and chip modifiers applied to this run.
+  final RunModifiers runModifiers;
+
+  /// Whether this combat run is executing inside ephemeral God Mode.
+  final bool isGodModeSession;
+
+  /// Invoked once when the run ends in victory or defeat.
+  final void Function(RunOutcomeSummary outcome)? onRunFinished;
+
+  /// Invoked whenever a new Layer-2 fusion pair is discovered.
+  final void Function(ComboDiscoveryEvent event)? onComboDiscovered;
+
+  final Set<WeaponPairKey> _initialDiscoveredFusions;
+  bool _runOutcomeEmitted = false;
 
   /// Whether [update] drives the 15-wave [StageDirector] automatically.
   final bool autoStartWaves;
@@ -235,6 +275,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     await super.onLoad();
     for (final entry in initialLoadout.entries) {
       equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
+    }
+    if (initialLoadout.isEmpty && runModifiers.hasTurretStartChip) {
+      equipTurret(1, runModifiers.starterTurretWeapon, level: 1);
     }
     if (initialLoadout.isNotEmpty) {
       activateAllEligibleFusions();
@@ -752,6 +795,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     double? x,
     double? y,
     double hpMultiplier = 1.0,
+    double? damageMultiplier,
     bool isMutated = false,
     BehavioralMutationId? behavioralMutation,
   }) {
@@ -765,6 +809,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       enemyId: 'enemy_${++_enemySequence}',
       stats: stats,
       maxHp: stats.baseHp * hpMultiplier,
+      damageMultiplier:
+          damageMultiplier ??
+          StageCatalog.stageFor(stageNumber).damageMultiplier,
       startPosition: Vector2(spawnX, spawnY),
       isMutated: isMutated,
       behavioralMutation:
@@ -804,6 +851,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (world.isLoaded) {
       world.dome.triggerDamagePulse();
     }
+    _emitRunOutcomeIfEnded();
   }
 
   /// Reveals any cloaked enemies within [radius] of [center].
@@ -932,7 +980,8 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
   /// Spends one free reroll to regenerate the 3-card draft offer.
   bool rerollDraftOffer() {
-    if (activeDraftOffer.value == null || runState.rerollsRemaining <= 0) {
+    if (activeDraftOffer.value == null ||
+        (!runState.infiniteRerolls && runState.rerollsRemaining <= 0)) {
       return false;
     }
     runStateNotifier.value = runState.decrementReroll();
@@ -1013,6 +1062,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       activeDamageMutations: hiveEngine.activeDamageMutations,
       activeBehavioralMutation: hiveEngine.activeBehavioralMutation,
       remainingRerolls: runState.rerollsRemaining,
+      unlockedWeapons: runModifiers.unlockedWeapons,
     );
   }
 
@@ -1028,11 +1078,23 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
           enemy.statuses.hasTag(StatusTag.burning) ||
           enemy.statuses.hasTag(StatusTag.marked),
     );
+    final stage = StageCatalog.stageFor(stageNumber);
+    final scaledScrap =
+        (enemy.stats.scrapReward *
+                stage.scrapMultiplier *
+                runModifiers.scrapEarnedMultiplier)
+            .round();
+    final isMiniBoss = enemy.stats.archetype == EnemyArchetype.miniBoss;
+    final isStageBoss = enemy.stats.archetype == EnemyArchetype.stageBoss;
+    final blueprints = isStageBoss ? 2 : (isMiniBoss ? 1 : 0);
     final nextState = runState.recordEnemyKill(
       enemyId: enemy.enemyId,
       xp: enemy.stats.xpReward,
-      scrap: enemy.stats.scrapReward,
-      isMiniBoss: enemy.stats.archetype == EnemyArchetype.miniBoss,
+      scrap: scaledScrap,
+      blueprints: blueprints,
+      isMiniBoss: isMiniBoss,
+      isStageBoss: isStageBoss,
+      healOnBossKill: runModifiers.hasBossKillHealChip,
     );
     runStateNotifier.value = nextState;
 
@@ -1047,17 +1109,37 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void onEnemyReachedDome(EnemyComponent enemy) {
     _activeEnemies.remove(enemy);
     reactionEngine.clearEnemy(enemy.enemyId);
-    telemetryTracker.recordDomeDamage(enemy.stats.domeDamage);
+    final domeDmg = enemy.scaledDomeDamage;
+    telemetryTracker.recordDomeDamage(domeDmg);
     var nextState = runState;
     if (nextState.forcedTargetEnemyId == enemy.enemyId) {
       nextState = nextState.setForcedTarget(null);
     }
-    nextState = nextState.applyDomeDamage(enemy.stats.domeDamage);
+    nextState = nextState.applyDomeDamage(domeDmg);
     runStateNotifier.value = nextState;
 
     if (world.isLoaded) {
       world.dome.triggerDamagePulse();
     }
+    _emitRunOutcomeIfEnded();
+  }
+
+  void _emitRunOutcomeIfEnded() {
+    if (_runOutcomeEmitted || runState.status == RunStatus.active) {
+      return;
+    }
+    _runOutcomeEmitted = true;
+    final outcome = ProgressionEconomy.buildRunOutcome(
+      stageNumber: stageNumber,
+      isVictory: runState.status == RunStatus.victory,
+      waveReached: runState.currentWave,
+      enemiesDefeated: runState.enemiesDefeated,
+      runScrapEarned: runState.scrapEarned,
+      runBlueprintsEarned: runState.blueprintsEarned,
+      runDiscoveredFusions: discoveryTracker.discoveredPairs,
+      previouslyDiscoveredFusions: _initialDiscoveredFusions,
+    );
+    onRunFinished?.call(outcome);
   }
 
   /// Resets the current run back to Wave 1 with full dome HP and Shield.
@@ -1081,6 +1163,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _enemySequence = 0;
     _combatElapsedSeconds = 0.0;
     _calloutClearTimer = 0.0;
+    _runOutcomeEmitted = false;
     activeDraftOffer.value = null;
     reactionEngine.reset();
     telemetryTracker.reset();
@@ -1095,6 +1178,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     for (final entry in initialLoadout.entries) {
       equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
     }
+    if (initialLoadout.isEmpty && runModifiers.hasTurretStartChip) {
+      equipTurret(1, runModifiers.starterTurretWeapon, level: 1);
+    }
     if (initialLoadout.isNotEmpty) {
       activateAllEligibleFusions();
     }
@@ -1103,7 +1189,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       waves: StageWaveCatalog.buildStageWaves(stageNumber: stageNumber),
       seed: _randomSeed,
     );
-    runStateNotifier.value = RunState.initial(stageNumber: stageNumber);
+    runStateNotifier.value = RunState.initial(
+      stageNumber: stageNumber,
+      domeMaxHp: runModifiers.domeMaxHp,
+      domeMaxShield: runModifiers.domeMaxShield,
+      shieldRegenPerSecond: runModifiers.shieldRegenPerSecond,
+      startingRerolls: runModifiers.startingRerolls,
+      infiniteRerolls: runModifiers.infiniteRerolls,
+      baseGuardianDamageMultiplier: runModifiers.baseGuardianDamageMultiplier,
+    );
   }
 
   @override
@@ -1125,7 +1219,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
 
     _combatElapsedSeconds += scaledDt;
-    var nextState = runState.tickShieldRegen(scaledDt).tickUltimates(scaledDt);
+    var nextState = runState
+        .tickShieldRegen(scaledDt)
+        .tickUltimates(scaledDt * runModifiers.ultimateChargeRateMultiplier);
 
     if (autoStartWaves) {
       final previousWave = nextState.currentWave;
@@ -1142,6 +1238,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
           archetype: instruction.archetype,
           x: spawnX,
           hpMultiplier: instruction.hpMultiplier,
+          damageMultiplier: instruction.damageMultiplier,
         );
       }
       nextState = nextState.advanceWave(_stageDirector.currentWaveNumber);
@@ -1157,6 +1254,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
 
     runStateNotifier.value = nextState;
+    _emitRunOutcomeIfEnded();
   }
 
   @override

@@ -22,6 +22,7 @@ class EnemyComponent extends PositionComponent
     required this.stats,
     required this.maxHp,
     required Vector2 startPosition,
+    this.damageMultiplier = 1.0,
     this.isMutated = false,
     this.behavioralMutation,
   }) : currentHp = maxHp,
@@ -48,8 +49,14 @@ class EnemyComponent extends PositionComponent
   /// Maximum HP for this spawned enemy.
   final double maxHp;
 
+  /// Stage dome-damage scaling multiplier.
+  final double damageMultiplier;
+
   /// Current remaining HP.
   double currentHp;
+
+  /// Scaled dome damage inflicted on contact with the Fortress Dome.
+  double get scaledDomeDamage => stats.domeDamage * damageMultiplier;
 
   /// Whether this enemy holds any explicit mutation flag.
   final bool isMutated;
@@ -265,7 +272,7 @@ class EnemyComponent extends PositionComponent
           if (_behaviorTimer >= _nextAcidShotSeconds) {
             _behaviorTimer = 0.0;
             _nextAcidShotSeconds = 2.6;
-            game.applyDirectDomeDamage(4.0);
+            game.applyDirectDomeDamage(4.0 * damageMultiplier);
             game.suppressDomeShieldRegen(4.0);
             game.world.add(
               BeamPolylineVfxComponent(

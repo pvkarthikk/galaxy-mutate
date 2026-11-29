@@ -1,3 +1,4 @@
+import '../progression/stage_catalog.dart';
 import 'enemy_archetype.dart';
 
 /// Scheduled batch of enemies of a single archetype within a wave.
@@ -30,6 +31,7 @@ class WaveSpec {
     required this.waveNumber,
     required this.groups,
     required this.hpMultiplier,
+    this.damageMultiplier = 1.0,
     this.interWaveDelaySeconds = 2.0,
   });
 
@@ -41,6 +43,9 @@ class WaveSpec {
 
   /// Multiplicative HP scaling factor applied to all enemies in this wave.
   final double hpMultiplier;
+
+  /// Multiplicative dome-damage scaling factor applied to enemies in this stage.
+  final double damageMultiplier;
 
   /// Pause in seconds after clearing the wave before starting the next.
   final double interWaveDelaySeconds;
@@ -65,14 +70,15 @@ abstract final class StageWaveCatalog {
 
   /// Generates all 15 [WaveSpec] entries for [stageNumber] (1-based).
   static List<WaveSpec> buildStageWaves({int stageNumber = 1}) {
-    final stageScale = 1.0 + (stageNumber - 1) * 0.25;
+    final stage = StageCatalog.stageFor(stageNumber);
     return List<WaveSpec>.unmodifiable(
       List<WaveSpec>.generate(totalWaves, (index) {
         final wave = index + 1;
-        final hpMultiplier = (1.0 + (wave - 1) * 0.08) * stageScale;
+        final hpMultiplier = (1.0 + (wave - 1) * 0.08) * stage.hpMultiplier;
         return WaveSpec(
           waveNumber: wave,
           hpMultiplier: hpMultiplier,
+          damageMultiplier: stage.damageMultiplier,
           groups: _groupsForWave(wave),
         );
       }),

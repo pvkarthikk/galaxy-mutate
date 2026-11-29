@@ -221,6 +221,10 @@ class CardDraftEngine {
     final emptySlot = _firstEmptySlot(context.equippedSlots);
     if (emptySlot != null) {
       for (final def in WeaponCatalog.all) {
+        if (context.unlockedWeapons != null &&
+            !context.unlockedWeapons!.contains(def.id)) {
+          continue;
+        }
         candidates.add(
           DraftCard(
             id: 'new_${emptySlot}_${def.id.name}',
