@@ -30,11 +30,14 @@ class SpawnInstruction {
   final double normalizedX;
 }
 
-/// Stateful pure-Dart 15-wave director pacing enemy spawns and wave progression.
+/// Stateful pure-Dart multi-wave director pacing enemy spawns and wave controls.
 class StageDirector {
   /// Creates a [StageDirector] driving the given non-empty [waves] list.
-  StageDirector({required List<WaveSpec> waves, int? seed})
-    : _waves = List<WaveSpec>.unmodifiable(waves),
+  ///
+  /// When [waveBuilder] is provided, live calls to [updateLiveSwarmConfig] can
+  /// rescale current and upcoming waves mid-run.
+  StageDirector({required List<WaveSpec> waves, int? seed, this._waveBuilder})
+    : _waves = List<WaveSpec>.of(waves),
       _random = math.Random(seed) {
     if (_waves.isEmpty) {
       throw ArgumentError.value(waves, 'waves', 'Must not be empty');
@@ -44,6 +47,7 @@ class StageDirector {
 
   final List<WaveSpec> _waves;
   final math.Random _random;
+  final List<WaveSpec> Function(SwarmWaveConfig config)? _waveBuilder;
 
   int _waveIndex = 0;
   double _waveElapsed = 0.0;
@@ -59,6 +63,40 @@ class StageDirector {
 
   /// Specification of the currently active wave.
   WaveSpec get currentWave => _waves[_waveIndex];
+
+  /// Whether another wave can be triggered immediately via [callNextWaveEarly].
+  bool get canCallNextWaveEarly =>
+      !_isStageCompleted && _waveIndex < _waves.length - 1;
+
+  /// Immediately advances into the next scheduled wave so players can escalate
+  /// enemy density on demand without waiting for current enemies to clear.
+  bool callNextWaveEarly() {
+    if (!canCallNextWaveEarly) {
+      return false;
+    }
+    _waveIndex++;
+    _waveElapsed = 0.0;
+    _interWaveElapsed = 0.0;
+    _spawnedPerGroup = List<int>.filled(currentWave.groups.length, 0);
+    return true;
+  }
+
+  /// Rescales the active wave and all upcoming waves using [next] when a
+  /// [waveBuilder] is attached.
+  void updateLiveSwarmConfig(SwarmWaveConfig next) {
+    final builder = _waveBuilder;
+    if (builder == null || _isStageCompleted) {
+      return;
+    }
+    final regenerated = builder(next);
+    for (var i = _waveIndex; i < _waves.length && i < regenerated.length; i++) {
+      _waves[i] = regenerated[i];
+    }
+    _spawnedPerGroup = List<int>.generate(
+      currentWave.groups.length,
+      (index) => index < _spawnedPerGroup.length ? _spawnedPerGroup[index] : 0,
+    );
+  }
 
   /// Whether all enemies in [currentWave] have been emitted.
   bool get isWaveSpawningComplete {

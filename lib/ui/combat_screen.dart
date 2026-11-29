@@ -4,13 +4,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
 import '../domain/combat/run_state.dart';
+import '../domain/combat/wave_spec.dart';
 import '../domain/progression/daily_challenge.dart';
 import '../domain/progression/run_outcome.dart';
 import '../domain/progression/stage_catalog.dart';
+import '../domain/tutorial/tutorial_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
 import '../engine/aegis_hive_game.dart';
 import 'combat_hud_overlay.dart';
 import 'combo_codex_screen.dart';
+import 'field_guide_screen.dart';
 import 'post_run_debrief_screen.dart';
 
 /// Screen 4: Full-screen Combat Arena host handling lifecycle auto-pause,
@@ -21,6 +24,7 @@ class CombatScreen extends StatefulWidget {
     super.key,
     required this.sessionController,
     this.dailyChallenge,
+    this.tutorialStage,
     this.gameFactory,
   });
 
@@ -30,6 +34,9 @@ class CombatScreen extends StatefulWidget {
   /// Optional Daily Seeded Challenge configuration overriding stage, seed,
   /// Hive rules, and starting loadout.
   final DailyChallengeSpec? dailyChallenge;
+
+  /// Optional Commander Academy training lesson overriding waves & tips.
+  final TutorialStageSpec? tutorialStage;
 
   /// Optional custom game factory used by deterministic widget tests.
   final AegisHiveGame Function()? gameFactory;
@@ -57,14 +64,24 @@ class _CombatScreenState extends State<CombatScreen>
     final session = widget.sessionController;
     final profile = session.profile;
     final challenge = widget.dailyChallenge;
-    final effectiveStage = challenge?.stageNumber ?? profile.selectedStage;
+    final tutorial = widget.tutorialStage;
+    final effectiveStage = tutorial != null
+        ? 1
+        : (challenge?.stageNumber ?? profile.selectedStage);
 
     _game =
         widget.gameFactory?.call() ??
         AegisHiveGame(
           stageNumber: effectiveStage,
-          randomSeed: challenge?.seed,
-          hiveConfig: challenge?.hiveConfig ?? profile.hiveConfig,
+          randomSeed: challenge?.seed ?? (tutorial != null ? 101 : null),
+          hiveConfig:
+              tutorial?.hiveConfig ??
+              challenge?.hiveConfig ??
+              profile.hiveConfig,
+          swarmConfig: profile.swarmConfig,
+          customWaves: tutorial?.waves,
+          initialDamageMutation: tutorial?.preAppliedDamageMutation,
+          tutorialLessonId: tutorial?.id,
           runModifiers: challenge != null
               ? challenge.applyTo(session.currentRunModifiers)
               : session.currentRunModifiers,
@@ -73,21 +90,23 @@ class _CombatScreenState extends State<CombatScreen>
           showFloatingCallouts: profile.showFloatingCallouts,
           reducedVfx: profile.reducedVfx,
           dailyChallengeDateKey: challenge?.dateKey,
-          initialLoadout: challenge != null
-              ? challenge.starterLoadout
-              : (session.isGodMode
-                    ? const <int, ({WeaponId weaponId, int level})>{
-                        1: (weaponId: WeaponId.aeroShotgun, level: 2),
-                        2: (weaponId: WeaponId.flamewheel, level: 2),
-                      }
-                    : const <int, ({WeaponId weaponId, int level})>{}),
+          initialLoadout: tutorial != null
+              ? tutorial.starterLoadout
+              : (challenge != null
+                    ? challenge.starterLoadout
+                    : (session.isGodMode
+                          ? const <int, ({WeaponId weaponId, int level})>{
+                              1: (weaponId: WeaponId.aeroShotgun, level: 2),
+                              2: (weaponId: WeaponId.flamewheel, level: 2),
+                            }
+                          : const <int, ({WeaponId weaponId, int level})>{})),
           onComboDiscovered: (event) =>
               unawaited(session.recordComboDiscovery(event.pairKey)),
         );
 
     _game.latestRunOutcome.addListener(_onOutcomeChanged);
     _widgetKey = ValueKey<String>(
-      'combat_${session.isGodMode}_${challenge?.dateKey ?? 'campaign'}_${effectiveStage}_${_recreateCounter++}',
+      'combat_${session.isGodMode}_${tutorial?.code ?? challenge?.dateKey ?? 'campaign'}_${effectiveStage}_${_recreateCounter++}',
     );
   }
 
@@ -101,6 +120,15 @@ class _CombatScreenState extends State<CombatScreen>
       return;
     }
     _navigatedToDebrief = true;
+    final tutorial = widget.tutorialStage;
+    if (tutorial != null && outcome.isVictory) {
+      unawaited(
+        widget.sessionController.markTutorialCompleted(
+          tutorial.id,
+          bonusScrap: tutorial.completionScrapReward,
+        ),
+      );
+    }
     unawaited(widget.sessionController.recordRunOutcome(outcome));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
@@ -123,34 +151,54 @@ class _CombatScreenState extends State<CombatScreen>
                 builder: (_) => CombatScreen(
                   sessionController: widget.sessionController,
                   dailyChallenge: widget.dailyChallenge,
+                  tutorialStage: widget.tutorialStage,
                   gameFactory: widget.gameFactory,
                 ),
               ),
             );
           },
           onNextStage:
-              widget.dailyChallenge == null &&
+              widget.tutorialStage != null &&
                   outcome.isVictory &&
-                  outcome.stageNumber < StageCatalog.totalStages
-              ? () async {
-                  await widget.sessionController.selectStage(
-                    outcome.stageNumber + 1,
-                  );
-                  if (!debriefContext.mounted) {
-                    return;
-                  }
-                  unawaited(
-                    Navigator.of(debriefContext).pushReplacement<void, void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => CombatScreen(
-                          sessionController: widget.sessionController,
-                          gameFactory: widget.gameFactory,
-                        ),
+                  widget.tutorialStage!.lessonNumber <
+                      TutorialCatalog.all.length
+              ? () {
+                  final nextLesson =
+                      TutorialCatalog.all[widget.tutorialStage!.lessonNumber];
+                  Navigator.of(debriefContext).pushReplacement<void, void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => CombatScreen(
+                        sessionController: widget.sessionController,
+                        tutorialStage: nextLesson,
+                        gameFactory: widget.gameFactory,
                       ),
                     ),
                   );
                 }
-              : null,
+              : (widget.tutorialStage == null &&
+                        widget.dailyChallenge == null &&
+                        outcome.isVictory &&
+                        outcome.stageNumber < StageCatalog.totalStages
+                    ? () async {
+                        await widget.sessionController.selectStage(
+                          outcome.stageNumber + 1,
+                        );
+                        if (!debriefContext.mounted) {
+                          return;
+                        }
+                        unawaited(
+                          Navigator.of(debriefContext)
+                              .pushReplacement<void, void>(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => CombatScreen(
+                                    sessionController: widget.sessionController,
+                                    gameFactory: widget.gameFactory,
+                                  ),
+                                ),
+                              ),
+                        );
+                      }
+                    : null),
           onReturnToHub: () => Navigator.of(debriefContext).pop(),
         ),
       ),
@@ -205,6 +253,7 @@ class _CombatScreenState extends State<CombatScreen>
         body: CombatArenaScaffold(
           game: _game,
           gameWidgetKey: _widgetKey,
+          tutorialStage: widget.tutorialStage,
           onOpenCodex: () {
             if (_game.runState.status == RunStatus.active &&
                 !_game.runState.isPaused) {
@@ -219,6 +268,24 @@ class _CombatScreenState extends State<CombatScreen>
                 ),
               ),
             );
+          },
+          onOpenFieldGuide: () {
+            if (_game.runState.status == RunStatus.active &&
+                !_game.runState.isPaused) {
+              _game.setPaused(true);
+            }
+            Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => FieldGuideScreen(
+                  sessionController: widget.sessionController,
+                  combatGameFactory: widget.gameFactory,
+                ),
+              ),
+            );
+          },
+          onUpdateSwarmConfig: (SwarmWaveConfig next) {
+            _game.updateLiveSwarmConfig(next);
+            unawaited(widget.sessionController.updateSwarmConfig(next));
           },
           onToggleGodMode: _toggleGodModeInsideCombat,
           onToggleFloatingCallouts: () {

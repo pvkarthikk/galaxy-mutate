@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
+import '../domain/combat/wave_spec.dart';
 import '../domain/hive/hive_config.dart';
 import '../engine/aegis_hive_game.dart';
 
@@ -18,6 +19,12 @@ class HiveConfigScreen extends StatelessWidget {
       animation: sessionController,
       builder: (context, _) {
         final cfg = sessionController.profile.hiveConfig;
+        final swarm = sessionController.profile.swarmConfig;
+        final selectedStage = sessionController.profile.selectedStage;
+        final estTotal = StageWaveCatalog.estimateTotalEnemies(
+          stageNumber: selectedStage,
+          swarmConfig: swarm,
+        );
         final isGodMode = sessionController.isGodMode;
         return Scaffold(
           backgroundColor: AegisHiveGame.spaceBackgroundColor,
@@ -205,6 +212,107 @@ class HiveConfigScreen extends StatelessWidget {
                             sessionController.updateHiveConfig(
                               cfg.copyWith(behavioralMutationEnabled: enabled),
                             ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12.0),
+                _SectionCard(
+                  title: 'SWARM & WAVE CONTROL',
+                  subtitle:
+                      'Control enemy swarm density, simultaneous battlefield cap & wave cadence. Stage $selectedStage est.: ~$estTotal foes.',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: 8.0,
+                        runSpacing: 8.0,
+                        children: [
+                          _PresetButton(
+                            buttonKey: const Key('swarm_preset_light'),
+                            label: 'LIGHT',
+                            detail: '0.5x foes • Cap 30',
+                            selected: swarm == const SwarmWaveConfig.light(),
+                            accent: const Color(0xFF34D399),
+                            onTap: () => sessionController.updateSwarmConfig(
+                              const SwarmWaveConfig.light(),
+                            ),
+                          ),
+                          _PresetButton(
+                            buttonKey: const Key('swarm_preset_standard'),
+                            label: 'STANDARD',
+                            detail: '1.0x foes • Cap 60',
+                            selected: swarm == const SwarmWaveConfig.standard(),
+                            accent: const Color(0xFF38BDF8),
+                            onTap: () => sessionController.updateSwarmConfig(
+                              const SwarmWaveConfig.standard(),
+                            ),
+                          ),
+                          _PresetButton(
+                            buttonKey: const Key('swarm_preset_heavy'),
+                            label: 'HEAVY',
+                            detail: '1.5x foes • Cap 80',
+                            selected: swarm == const SwarmWaveConfig.heavy(),
+                            accent: const Color(0xFFFFD166),
+                            onTap: () => sessionController.updateSwarmConfig(
+                              const SwarmWaveConfig.heavy(),
+                            ),
+                          ),
+                          _PresetButton(
+                            buttonKey: const Key('swarm_preset_chaos'),
+                            label: 'CHAOS',
+                            detail: '2.5x foes • Cap 120',
+                            selected: swarm == const SwarmWaveConfig.chaos(),
+                            accent: const Color(0xFFFB7185),
+                            onTap: () => sessionController.updateSwarmConfig(
+                              const SwarmWaveConfig.chaos(),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10.0),
+                      _SliderRow(
+                        sliderKey: const Key('hive_slider_swarm_density'),
+                        label: 'Swarm Size Multiplier',
+                        valueLabel:
+                            '${swarm.swarmDensityMultiplier.toStringAsFixed(1)}x',
+                        value: swarm.swarmDensityMultiplier,
+                        min: 0.5,
+                        max: 3.0,
+                        divisions: 5,
+                        accent: const Color(0xFF38BDF8),
+                        onChanged: (val) => sessionController.updateSwarmConfig(
+                          swarm.copyWith(swarmDensityMultiplier: val),
+                        ),
+                      ),
+                      const Divider(color: Color(0xFF1E293B)),
+                      _SliderRow(
+                        sliderKey: const Key('hive_slider_max_enemies'),
+                        label: 'Max Active Enemies',
+                        valueLabel: '${swarm.maxSimultaneousEnemies}',
+                        value: swarm.maxSimultaneousEnemies.toDouble(),
+                        min: 10.0,
+                        max: 120.0,
+                        divisions: 11,
+                        accent: const Color(0xFFFFD166),
+                        onChanged: (val) => sessionController.updateSwarmConfig(
+                          swarm.copyWith(maxSimultaneousEnemies: val.round()),
+                        ),
+                      ),
+                      const Divider(color: Color(0xFF1E293B)),
+                      _SliderRow(
+                        sliderKey: const Key('hive_slider_spawn_pace'),
+                        label: 'Wave Spawn Pace',
+                        valueLabel:
+                            '${swarm.spawnPaceMultiplier.toStringAsFixed(2)}x',
+                        value: swarm.spawnPaceMultiplier,
+                        min: 0.5,
+                        max: 2.0,
+                        divisions: 6,
+                        accent: const Color(0xFFE879F9),
+                        onChanged: (val) => sessionController.updateSwarmConfig(
+                          swarm.copyWith(spawnPaceMultiplier: val),
+                        ),
                       ),
                     ],
                   ),

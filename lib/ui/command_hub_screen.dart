@@ -1,16 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/session_controller.dart';
+import '../domain/combat/wave_spec.dart';
 import '../domain/progression/combo_codex.dart';
 import '../domain/progression/daily_challenge.dart';
 import '../domain/progression/meta_upgrades.dart';
 import '../domain/progression/player_profile.dart';
 import '../domain/progression/stage_catalog.dart';
+import '../domain/tutorial/tutorial_catalog.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
 import '../engine/aegis_hive_game.dart';
 import 'combat_screen.dart';
 import 'combo_codex_screen.dart';
+import 'field_guide_screen.dart';
 import 'hive_config_screen.dart';
 import 'stats_dashboard_screen.dart';
 
@@ -141,6 +144,76 @@ class CommandHubScreen extends StatelessWidget {
                           builder: (_) => ComboCodexScreen(
                             discoveredFusions: profile.discoveredFusions,
                             isGodMode: isGodMode,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  if (profile.shouldHighlightTutorial) ...[
+                    const SizedBox(height: 8.0),
+                    _AcademyHighlightCard(
+                      completedCount: profile.completedTutorials.length,
+                      onStartT1: () {
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (_) => CombatScreen(
+                              sessionController: sessionController,
+                              tutorialStage: TutorialCatalog.specFor(
+                                TutorialLessonId.weaponsAndTargeting,
+                              ),
+                              gameFactory: combatGameFactory,
+                            ),
+                          ),
+                        );
+                      },
+                      onOpenGuide: () {
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (_) => FieldGuideScreen(
+                              sessionController: sessionController,
+                              combatGameFactory: combatGameFactory,
+                            ),
+                          ),
+                        );
+                      },
+                      onDismiss: sessionController.dismissTutorialBanner,
+                    ),
+                  ],
+                  const SizedBox(height: 8.0),
+                  _HubNavCard(
+                    cardKey: const Key('hub_field_guide_btn'),
+                    icon: Icons.school_rounded,
+                    title: 'TUTORIAL & FIELD GUIDE',
+                    subtitle:
+                        '${profile.completedTutorials.length}/3 drills • Weapons, Fusions & Enemies',
+                    accent: const Color(0xFF34D399),
+                    onTap: () {
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => FieldGuideScreen(
+                            sessionController: sessionController,
+                            combatGameFactory: combatGameFactory,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8.0),
+                  _HubSwarmControlCard(
+                    stageNumber: profile.selectedStage,
+                    swarmConfig: profile.swarmConfig,
+                    onSelectDensity: (density) {
+                      sessionController.updateSwarmConfig(
+                        profile.swarmConfig.copyWith(
+                          swarmDensityMultiplier: density,
+                        ),
+                      );
+                    },
+                    onOpenAdvanced: () {
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => HiveConfigScreen(
+                            sessionController: sessionController,
                           ),
                         ),
                       );
@@ -996,6 +1069,222 @@ class _StorageWarningCard extends StatelessWidget {
               size: 16.0,
               color: Color(0xFFFFD166),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AcademyHighlightCard extends StatelessWidget {
+  const _AcademyHighlightCard({
+    required this.completedCount,
+    required this.onStartT1,
+    required this.onOpenGuide,
+    required this.onDismiss,
+  });
+
+  final int completedCount;
+  final VoidCallback onStartT1;
+  final VoidCallback onOpenGuide;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('hub_tutorial_banner'),
+      padding: const EdgeInsets.all(12.0),
+      decoration: BoxDecoration(
+        color: const Color(0xEE0B1E26),
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(color: const Color(0xBB34D399), width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.school_rounded,
+                size: 18.0,
+                color: Color(0xFF34D399),
+              ),
+              const SizedBox(width: 6.0),
+              Expanded(
+                child: Text(
+                  'NEW COMMANDER ACADEMY ($completedCount/3 DRILLS)',
+                  style: const TextStyle(
+                    color: Color(0xFF34D399),
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const Key('hub_dismiss_tutorial_btn'),
+                tooltip: 'Dismiss academy banner',
+                visualDensity: VisualDensity.compact,
+                onPressed: onDismiss,
+                icon: const Icon(
+                  Icons.close,
+                  size: 16.0,
+                  color: Color(0xFF94A3B8),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3.0),
+          const Text(
+            'Learn all 10 weapons, Element Reactions, Pairwise Fusions, Enemy classes & Wave controls in 3 short playable stages.',
+            style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+          ),
+          const SizedBox(height: 8.0),
+          Wrap(
+            spacing: 8.0,
+            runSpacing: 6.0,
+            children: [
+              FilledButton(
+                key: const Key('hub_start_tutorial_btn'),
+                onPressed: onStartT1,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF34D399),
+                  foregroundColor: const Color(0xFF050814),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'START T-1 DRILL',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              OutlinedButton(
+                key: const Key('hub_open_guide_btn'),
+                onPressed: onOpenGuide,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF9EE8FF),
+                  side: const BorderSide(color: Color(0x7738BDF8)),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'OPEN FIELD GUIDE',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HubSwarmControlCard extends StatelessWidget {
+  const _HubSwarmControlCard({
+    required this.stageNumber,
+    required this.swarmConfig,
+    required this.onSelectDensity,
+    required this.onOpenAdvanced,
+  });
+
+  final int stageNumber;
+  final SwarmWaveConfig swarmConfig;
+  final ValueChanged<double> onSelectDensity;
+  final VoidCallback onOpenAdvanced;
+
+  @override
+  Widget build(BuildContext context) {
+    final estTotal = StageWaveCatalog.estimateTotalEnemies(
+      stageNumber: stageNumber,
+      swarmConfig: swarmConfig,
+    );
+    const presets = <({String keyId, String label, double density})>[
+      (keyId: '50', label: '0.5x', density: 0.5),
+      (keyId: '100', label: '1.0x', density: 1.0),
+      (keyId: '150', label: '1.5x', density: 1.5),
+      (keyId: '200', label: '2.0x', density: 2.0),
+      (keyId: '300', label: '3.0x', density: 3.0),
+    ];
+
+    return Container(
+      key: const Key('hub_swarm_control_card'),
+      padding: const EdgeInsets.all(12.0),
+      decoration: BoxDecoration(
+        color: const Color(0xEE0A1328),
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(color: const Color(0x5538BDF8)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8.0,
+            runSpacing: 4.0,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                'SWARM & WAVE CONTROL',
+                style: TextStyle(
+                  color: Color(0xFF9EE8FF),
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                ),
+              ),
+              Text(
+                '~$estTotal foes • Cap ${swarmConfig.maxSimultaneousEnemies}',
+                style: const TextStyle(
+                  color: Color(0xFFFFD166),
+                  fontSize: 11.0,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8.0),
+          Wrap(
+            spacing: 6.0,
+            runSpacing: 6.0,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final p in presets)
+                ChoiceChip(
+                  key: Key('hub_swarm_chip_${p.keyId}'),
+                  label: Text(
+                    p.label,
+                    style: const TextStyle(
+                      fontSize: 11.0,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  selected:
+                      (swarmConfig.swarmDensityMultiplier - p.density).abs() <
+                      0.05,
+                  selectedColor: const Color(0xFF38BDF8),
+                  backgroundColor: const Color(0xFF0E1B36),
+                  labelStyle: TextStyle(
+                    color:
+                        (swarmConfig.swarmDensityMultiplier - p.density).abs() <
+                            0.05
+                        ? const Color(0xFF050814)
+                        : const Color(0xFFE2E8F0),
+                  ),
+                  side: const BorderSide(color: Color(0x5538BDF8)),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => onSelectDensity(p.density),
+                ),
+              TextButton(
+                onPressed: onOpenAdvanced,
+                child: const Text(
+                  'Tune Sliders >',
+                  style: TextStyle(
+                    color: Color(0xFF9EE8FF),
+                    fontSize: 11.0,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

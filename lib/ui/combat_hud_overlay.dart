@@ -4,14 +4,17 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/combat/run_state.dart';
 import '../domain/combat/ultimate_skill.dart';
+import '../domain/combat/wave_spec.dart';
 import '../domain/draft/draft_card.dart';
 import '../domain/hive/hive_evolution_engine.dart';
 import '../domain/hive/mutations.dart';
+import '../domain/tutorial/tutorial_catalog.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../engine/aegis_hive_game.dart';
 import 'card_draft_modal.dart';
 import 'god_mode_lab_bar.dart';
 import 'widgets/dev_performance_overlay.dart';
+import 'widgets/tutorial_coach_banner.dart';
 import 'widgets/weapon_glyph.dart';
 
 /// Non-overlapping 9:16 Combat Arena layout separating the top command HUD,
@@ -22,7 +25,10 @@ class CombatArenaScaffold extends StatelessWidget {
     super.key,
     required this.game,
     this.gameWidgetKey,
+    this.tutorialStage,
     this.onOpenCodex,
+    this.onOpenFieldGuide,
+    this.onUpdateSwarmConfig,
     this.onToggleGodMode,
     this.onToggleFloatingCallouts,
     this.onToggleReducedVfx,
@@ -36,8 +42,17 @@ class CombatArenaScaffold extends StatelessWidget {
   /// Optional key forwarded to the hosted [GameWidget].
   final Key? gameWidgetKey;
 
+  /// Optional Commander Academy lesson driving the coach banner.
+  final TutorialStageSpec? tutorialStage;
+
   /// Optional callback opening the 10×10 Combo Codex screen.
   final VoidCallback? onOpenCodex;
+
+  /// Optional callback opening the illustrated Field Guide & Training Hub.
+  final VoidCallback? onOpenFieldGuide;
+
+  /// Optional callback applying & persisting live Swarm wave adjustments.
+  final ValueChanged<SwarmWaveConfig>? onUpdateSwarmConfig;
 
   /// Optional callback entering/exiting ephemeral God Mode.
   final VoidCallback? onToggleGodMode;
@@ -96,8 +111,10 @@ class CombatArenaScaffold extends StatelessWidget {
                               _TopStatusBar(
                                 state: state,
                                 isGodMode: isGodMode,
+                                canCallNextWave: game.canCallNextWaveEarly,
                                 onTogglePause: game.togglePause,
                                 onToggleSpeed: game.toggleGameSpeed,
+                                onCallNextWave: game.callNextWaveEarly,
                               ),
                               const SizedBox(height: 4.0),
                               ValueListenableBuilder<HiveScanState>(
@@ -170,6 +187,15 @@ class CombatArenaScaffold extends StatelessWidget {
                                   top: 6.0,
                                   right: 8.0,
                                   child: DevPerformanceOverlay(game: game),
+                                ),
+                              if (tutorialStage != null)
+                                Positioned(
+                                  top: 8.0,
+                                  left: 10.0,
+                                  right: 10.0,
+                                  child: TutorialCoachBanner(
+                                    lesson: tutorialStage!,
+                                  ),
                                 ),
                             ],
                           ),
@@ -249,6 +275,7 @@ class CombatArenaScaffold extends StatelessWidget {
                       isGodMode: isGodMode,
                       floatingCalloutsNotifier: game.floatingCalloutsEnabled,
                       reducedVfxNotifier: game.reducedVfxEnabled,
+                      swarmConfigNotifier: game.swarmConfigNotifier,
                       onResume: () => game.setPaused(false),
                       onRestart: game.restartRun,
                       onToggleCallouts:
@@ -256,7 +283,10 @@ class CombatArenaScaffold extends StatelessWidget {
                           game.toggleFloatingCallouts,
                       onToggleReducedVfx:
                           onToggleReducedVfx ?? game.toggleReducedVfx,
+                      onUpdateSwarmConfig:
+                          onUpdateSwarmConfig ?? game.updateLiveSwarmConfig,
                       onOpenCodex: onOpenCodex,
+                      onOpenFieldGuide: onOpenFieldGuide,
                       onToggleGodMode: onToggleGodMode,
                       onExitToHub: onExitToHub,
                     )
@@ -493,14 +523,18 @@ class _TopStatusBar extends StatelessWidget {
   const _TopStatusBar({
     required this.state,
     required this.isGodMode,
+    required this.canCallNextWave,
     required this.onTogglePause,
     required this.onToggleSpeed,
+    required this.onCallNextWave,
   });
 
   final RunState state;
   final bool isGodMode;
+  final bool canCallNextWave;
   final VoidCallback onTogglePause;
   final VoidCallback onToggleSpeed;
+  final VoidCallback onCallNextWave;
 
   @override
   Widget build(BuildContext context) {
@@ -640,6 +674,30 @@ class _TopStatusBar extends StatelessWidget {
               ),
             ),
           ),
+          if (canCallNextWave) ...[
+            const SizedBox(width: 4.0),
+            Tooltip(
+              message: 'Send Next Wave',
+              child: OutlinedButton(
+                key: const Key('hud_btn_next_wave'),
+                onPressed: onCallNextWave,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF34D399),
+                  side: const BorderSide(color: Color(0x9934D399)),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size(28.0, 24.0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5.0,
+                    vertical: 2.0,
+                  ),
+                ),
+                child: const Text(
+                  '+W',
+                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1258,11 +1316,14 @@ class _PauseModal extends StatelessWidget {
     required this.isGodMode,
     required this.floatingCalloutsNotifier,
     required this.reducedVfxNotifier,
+    required this.swarmConfigNotifier,
     required this.onResume,
     required this.onRestart,
     required this.onToggleCallouts,
     required this.onToggleReducedVfx,
+    required this.onUpdateSwarmConfig,
     this.onOpenCodex,
+    this.onOpenFieldGuide,
     this.onToggleGodMode,
     this.onExitToHub,
   });
@@ -1270,11 +1331,14 @@ class _PauseModal extends StatelessWidget {
   final bool isGodMode;
   final ValueNotifier<bool> floatingCalloutsNotifier;
   final ValueNotifier<bool> reducedVfxNotifier;
+  final ValueNotifier<SwarmWaveConfig> swarmConfigNotifier;
   final VoidCallback onResume;
   final VoidCallback onRestart;
   final VoidCallback onToggleCallouts;
   final VoidCallback onToggleReducedVfx;
+  final ValueChanged<SwarmWaveConfig> onUpdateSwarmConfig;
   final VoidCallback? onOpenCodex;
+  final VoidCallback? onOpenFieldGuide;
   final VoidCallback? onToggleGodMode;
   final VoidCallback? onExitToHub;
 
@@ -1358,6 +1422,71 @@ class _PauseModal extends StatelessWidget {
                     );
                   },
                 ),
+                const SizedBox(height: 8.0),
+                ValueListenableBuilder<SwarmWaveConfig>(
+                  valueListenable: swarmConfigNotifier,
+                  builder: (context, swarm, _) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'SWARM DENSITY (LIVE)',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 10.0,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                        const SizedBox(height: 4.0),
+                        Wrap(
+                          spacing: 4.0,
+                          runSpacing: 4.0,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            for (final d in const <double>[
+                              0.5,
+                              1.0,
+                              1.5,
+                              2.0,
+                              3.0,
+                            ])
+                              ChoiceChip(
+                                key: Key('pause_swarm_${(d * 100).round()}'),
+                                label: Text(
+                                  '${d.toStringAsFixed(1)}x',
+                                  style: const TextStyle(
+                                    fontSize: 10.0,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                selected:
+                                    (swarm.swarmDensityMultiplier - d).abs() <
+                                    0.05,
+                                selectedColor: const Color(0xFF38BDF8),
+                                backgroundColor: const Color(0xFF0E1B36),
+                                labelStyle: TextStyle(
+                                  color:
+                                      (swarm.swarmDensityMultiplier - d).abs() <
+                                          0.05
+                                      ? const Color(0xFF050814)
+                                      : const Color(0xFFE2E8F0),
+                                ),
+                                side: const BorderSide(
+                                  color: Color(0x5538BDF8),
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) => onUpdateSwarmConfig(
+                                  swarm.copyWith(swarmDensityMultiplier: d),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
+                ),
                 if (onOpenCodex != null) ...[
                   const SizedBox(height: 8.0),
                   SizedBox(
@@ -1365,6 +1494,17 @@ class _PauseModal extends StatelessWidget {
                     child: OutlinedButton(
                       onPressed: onOpenCodex,
                       child: const Text('COMBO CODEX'),
+                    ),
+                  ),
+                ],
+                if (onOpenFieldGuide != null) ...[
+                  const SizedBox(height: 8.0),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      key: const Key('pause_btn_field_guide'),
+                      onPressed: onOpenFieldGuide,
+                      child: const Text('FIELD GUIDE'),
                     ),
                   ),
                 ],

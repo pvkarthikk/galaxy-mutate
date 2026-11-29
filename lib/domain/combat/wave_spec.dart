@@ -1,5 +1,137 @@
+import 'dart:math' as math;
+
+import '../progression/save_schema_migrator.dart';
 import '../progression/stage_catalog.dart';
 import 'enemy_archetype.dart';
+
+/// User-controlled rules governing enemy swarm size, wave cap, and spawn pace.
+class SwarmWaveConfig {
+  const SwarmWaveConfig._({
+    required this.swarmDensityMultiplier,
+    required this.maxSimultaneousEnemies,
+    required this.spawnPaceMultiplier,
+  });
+
+  /// Reduced swarm count and slower spawn cadence for relaxed learning.
+  const SwarmWaveConfig.light()
+    : this._(
+        swarmDensityMultiplier: 0.5,
+        maxSimultaneousEnemies: 30,
+        spawnPaceMultiplier: 0.85,
+      );
+
+  /// Default balanced 15-wave enemy density and cadence.
+  const SwarmWaveConfig.standard()
+    : this._(
+        swarmDensityMultiplier: 1.0,
+        maxSimultaneousEnemies: 60,
+        spawnPaceMultiplier: 1.0,
+      );
+
+  /// Elevated enemy swarm count and faster arrivals.
+  const SwarmWaveConfig.heavy()
+    : this._(
+        swarmDensityMultiplier: 1.5,
+        maxSimultaneousEnemies: 80,
+        spawnPaceMultiplier: 1.25,
+      );
+
+  /// High-intensity chaos swarm pushing arena enemy caps.
+  const SwarmWaveConfig.chaos()
+    : this._(
+        swarmDensityMultiplier: 2.5,
+        maxSimultaneousEnemies: 120,
+        spawnPaceMultiplier: 1.5,
+      );
+
+  /// Builds a safely clamped [SwarmWaveConfig] from arbitrary inputs.
+  factory SwarmWaveConfig.clamped({
+    required double swarmDensityMultiplier,
+    required int maxSimultaneousEnemies,
+    required double spawnPaceMultiplier,
+  }) {
+    final safeDensity = swarmDensityMultiplier.isFinite
+        ? swarmDensityMultiplier.clamp(0.5, 3.0)
+        : 1.0;
+    final safePace = spawnPaceMultiplier.isFinite
+        ? spawnPaceMultiplier.clamp(0.5, 2.0)
+        : 1.0;
+    return SwarmWaveConfig._(
+      swarmDensityMultiplier: safeDensity,
+      maxSimultaneousEnemies: maxSimultaneousEnemies.clamp(10, 120),
+      spawnPaceMultiplier: safePace,
+    );
+  }
+
+  /// Parses a saved [SwarmWaveConfig] safely, falling back on malformed JSON.
+  factory SwarmWaveConfig.fromJson(Map<String, Object?>? json) {
+    if (json == null) {
+      return const SwarmWaveConfig.standard();
+    }
+    return SwarmWaveConfig.clamped(
+      swarmDensityMultiplier: SaveSchemaMigrator.safeDouble(
+        json['swarmDensityMultiplier'],
+        fallback: 1.0,
+      ),
+      maxSimultaneousEnemies: SaveSchemaMigrator.safeInt(
+        json['maxSimultaneousEnemies'],
+        fallback: 60,
+      ),
+      spawnPaceMultiplier: SaveSchemaMigrator.safeDouble(
+        json['spawnPaceMultiplier'],
+        fallback: 1.0,
+      ),
+    );
+  }
+
+  /// Multiplier applied to non-boss enemy counts per wave (`0.5..3.0`).
+  final double swarmDensityMultiplier;
+
+  /// Hard cap on simultaneous enemies spawned into the arena (`10..120`).
+  final int maxSimultaneousEnemies;
+
+  /// Spawn interval and inter-wave acceleration multiplier (`0.5..2.0`).
+  final double spawnPaceMultiplier;
+
+  /// Returns a safely clamped copy with updated parameters.
+  SwarmWaveConfig copyWith({
+    double? swarmDensityMultiplier,
+    int? maxSimultaneousEnemies,
+    double? spawnPaceMultiplier,
+  }) {
+    return SwarmWaveConfig.clamped(
+      swarmDensityMultiplier:
+          swarmDensityMultiplier ?? this.swarmDensityMultiplier,
+      maxSimultaneousEnemies:
+          maxSimultaneousEnemies ?? this.maxSimultaneousEnemies,
+      spawnPaceMultiplier: spawnPaceMultiplier ?? this.spawnPaceMultiplier,
+    );
+  }
+
+  /// Serializes this configuration to JSON.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'swarmDensityMultiplier': swarmDensityMultiplier,
+      'maxSimultaneousEnemies': maxSimultaneousEnemies,
+      'spawnPaceMultiplier': spawnPaceMultiplier,
+    };
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is SwarmWaveConfig &&
+        other.swarmDensityMultiplier == swarmDensityMultiplier &&
+        other.maxSimultaneousEnemies == maxSimultaneousEnemies &&
+        other.spawnPaceMultiplier == spawnPaceMultiplier;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    swarmDensityMultiplier,
+    maxSimultaneousEnemies,
+    spawnPaceMultiplier,
+  );
+}
 
 /// Scheduled batch of enemies of a single archetype within a wave.
 class SpawnGroup {
@@ -68,21 +200,75 @@ abstract final class StageWaveCatalog {
   /// Number of waves per stage.
   static const int totalWaves = 15;
 
-  /// Generates all 15 [WaveSpec] entries for [stageNumber] (1-based).
-  static List<WaveSpec> buildStageWaves({int stageNumber = 1}) {
+  /// Generates all 15 [WaveSpec] entries for [stageNumber] (1-based),
+  /// scaled by optional user [swarmConfig].
+  static List<WaveSpec> buildStageWaves({
+    int stageNumber = 1,
+    SwarmWaveConfig swarmConfig = const SwarmWaveConfig.standard(),
+  }) {
     final stage = StageCatalog.stageFor(stageNumber);
+    final isBaseline =
+        swarmConfig.swarmDensityMultiplier == 1.0 &&
+        swarmConfig.spawnPaceMultiplier == 1.0;
+    final paceSqrt = math.sqrt(swarmConfig.swarmDensityMultiplier);
+    final interWaveDelay = isBaseline
+        ? 2.0
+        : (2.0 / swarmConfig.spawnPaceMultiplier).clamp(0.6, 4.0);
+
     return List<WaveSpec>.unmodifiable(
       List<WaveSpec>.generate(totalWaves, (index) {
         final wave = index + 1;
         final hpMultiplier = (1.0 + (wave - 1) * 0.08) * stage.hpMultiplier;
+        final baseGroups = _groupsForWave(wave);
+        final groups = isBaseline
+            ? baseGroups
+            : List<SpawnGroup>.unmodifiable(
+                baseGroups.map((group) {
+                  final isBoss =
+                      group.archetype == EnemyArchetype.miniBoss ||
+                      group.archetype == EnemyArchetype.stageBoss;
+                  final scaledCount = isBoss
+                      ? group.count
+                      : math.max(
+                          1,
+                          (group.count * swarmConfig.swarmDensityMultiplier)
+                              .round(),
+                        );
+                  final scaledInterval = math.max(
+                    0.15,
+                    group.spawnIntervalSeconds /
+                        (paceSqrt * swarmConfig.spawnPaceMultiplier),
+                  );
+                  return SpawnGroup(
+                    archetype: group.archetype,
+                    count: scaledCount,
+                    spawnIntervalSeconds: scaledInterval,
+                    initialDelaySeconds: group.initialDelaySeconds,
+                  );
+                }),
+              );
         return WaveSpec(
           waveNumber: wave,
           hpMultiplier: hpMultiplier,
           damageMultiplier: stage.damageMultiplier,
-          groups: _groupsForWave(wave),
+          interWaveDelaySeconds: interWaveDelay,
+          groups: groups,
         );
       }),
     );
+  }
+
+  /// Returns estimated total enemy count across all 15 waves of [stageNumber]
+  /// under [swarmConfig].
+  static int estimateTotalEnemies({
+    int stageNumber = 1,
+    SwarmWaveConfig swarmConfig = const SwarmWaveConfig.standard(),
+  }) {
+    final waves = buildStageWaves(
+      stageNumber: stageNumber,
+      swarmConfig: swarmConfig,
+    );
+    return waves.fold<int>(0, (sum, w) => sum + w.totalEnemyCount);
   }
 
   static List<SpawnGroup> _groupsForWave(int wave) {

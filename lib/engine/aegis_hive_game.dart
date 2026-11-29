@@ -28,6 +28,7 @@ import '../domain/progression/stage_catalog.dart';
 import '../domain/synergy/element_reaction.dart';
 import '../domain/synergy/fusion_matrix.dart';
 import '../domain/synergy/fusion_models.dart';
+import '../domain/tutorial/tutorial_catalog.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
 import 'aegis_hive_world.dart';
@@ -50,23 +51,30 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.autoStartWaves = true,
     this.autoOpenDraftOnLevelUp = true,
     HiveConfig hiveConfig = const HiveConfig.standard(),
+    SwarmWaveConfig swarmConfig = const SwarmWaveConfig.standard(),
+    this.customWaves,
+    this.initialDamageMutation,
+    this.tutorialLessonId,
     this.initialLoadout = const <int, ({WeaponId weaponId, int level})>{},
     this.runModifiers = const RunModifiers.defaults(),
     Iterable<WeaponPairKey> initialDiscoveredFusions = const <WeaponPairKey>[],
     this.isGodModeSession = false,
     bool showFloatingCallouts = true,
     bool reducedVfx = false,
-    this.maxActiveEnemies = 120,
+    int? maxActiveEnemies,
     this.maxActiveProjectiles = 180,
     bool? enablePerformanceMonitor,
     this.dailyChallengeDateKey,
     this.onRunFinished,
     this.onComboDiscovered,
   }) : _randomSeed = randomSeed,
+       _maxActiveEnemies =
+           maxActiveEnemies ?? swarmConfig.maxSimultaneousEnemies,
        _initialDiscoveredFusions = Set<WeaponPairKey>.unmodifiable(
          initialDiscoveredFusions,
        ),
        _vfxRandom = math.Random((randomSeed ?? 0) + 97),
+       swarmConfigNotifier = ValueNotifier<SwarmWaveConfig>(swarmConfig),
        floatingCalloutsEnabled = ValueNotifier<bool>(showFloatingCallouts),
        reducedVfxEnabled = ValueNotifier<bool>(reducedVfx),
        hiveEngine = HiveEvolutionEngine(config: hiveConfig),
@@ -79,15 +87,12 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
            domeMaxHp: runModifiers.domeMaxHp,
            domeMaxShield: runModifiers.domeMaxShield,
            shieldRegenPerSecond: runModifiers.shieldRegenPerSecond,
+           totalWaves: customWaves?.length ?? StageWaveCatalog.totalWaves,
            startingRerolls: runModifiers.startingRerolls,
            infiniteRerolls: runModifiers.infiniteRerolls,
            baseGuardianDamageMultiplier:
                runModifiers.baseGuardianDamageMultiplier,
          ),
-       ),
-       _stageDirector = StageDirector(
-         waves: StageWaveCatalog.buildStageWaves(stageNumber: stageNumber),
-         seed: randomSeed,
        ),
        super(
          world: AegisHiveWorld(),
@@ -96,6 +101,21 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
            height: ArenaConstants.worldHeight,
          ),
        ) {
+    _stageDirector = StageDirector(
+      waves:
+          customWaves ??
+          StageWaveCatalog.buildStageWaves(
+            stageNumber: stageNumber,
+            swarmConfig: swarmConfig,
+          ),
+      seed: randomSeed,
+      waveBuilder: customWaves == null
+          ? (cfg) => StageWaveCatalog.buildStageWaves(
+              stageNumber: stageNumber,
+              swarmConfig: cfg,
+            )
+          : null,
+    );
     hiveScanNotifier = ValueNotifier<HiveScanState>(hiveEngine.scanState);
     damageResolver = _createDamageResolver();
     discoveryTracker = ComboDiscoveryTracker(
@@ -142,8 +162,22 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether this combat run is executing inside ephemeral God Mode.
   final bool isGodModeSession;
 
+  /// Optional custom waves overriding the default 15-wave schedule.
+  final List<WaveSpec>? customWaves;
+
+  /// Optional Axis-1 mutation applied at Wave 1 (e.g. in Training Stage T-3).
+  final DamageMutationId? initialDamageMutation;
+
+  /// Active Commander Academy lesson identifier, or `null` in normal stages.
+  final TutorialLessonId? tutorialLessonId;
+
   /// Hard upper bound on simultaneous active enemies spawned by [StageDirector].
-  final int maxActiveEnemies;
+  int get maxActiveEnemies => _maxActiveEnemies;
+
+  int _maxActiveEnemies;
+
+  /// Reactive live Swarm configuration driving wave density & simultaneous caps.
+  final ValueNotifier<SwarmWaveConfig> swarmConfigNotifier;
 
   /// Soft cap on simultaneous active pooled projectiles to bound peak workload.
   final int maxActiveProjectiles;
@@ -237,7 +271,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether the development-only live performance overlay is visible.
   final ValueNotifier<bool> showDevPerfOverlay = ValueNotifier<bool>(false);
 
-  StageDirector _stageDirector;
+  late StageDirector _stageDirector;
   final List<EnemyComponent> _activeEnemies = <EnemyComponent>[];
   final Map<int, TurretComponent> _equippedTurrets = <int, TurretComponent>{};
   EnemyComponent? _cachedTarget;
@@ -336,6 +370,38 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Active wave director pacing spawns across Waves 1–15.
   StageDirector get stageDirector => _stageDirector;
 
+  /// Whether the commander can immediately trigger the next wave early.
+  bool get canCallNextWaveEarly =>
+      !_isDisposed &&
+      autoStartWaves &&
+      !isSimulationPaused &&
+      _stageDirector.canCallNextWaveEarly;
+
+  /// Immediately summons the next wave without waiting for active foes to fall.
+  bool callNextWaveEarly() {
+    if (!canCallNextWaveEarly || !_stageDirector.callNextWaveEarly()) {
+      return false;
+    }
+    final nextWave = _stageDirector.currentWaveNumber;
+    runStateNotifier.value = runState.advanceWave(nextWave);
+    hiveScanNotifier.value = hiveEngine.onWaveStarted(
+      nextWave,
+      telemetryTracker,
+    );
+    _setSynergyCallout('WAVE $nextWave INCOMING!');
+    return true;
+  }
+
+  /// Updates Swarm density, enemy cap, and spawn cadence live mid-run.
+  void updateLiveSwarmConfig(SwarmWaveConfig next) {
+    if (_isDisposed) {
+      return;
+    }
+    swarmConfigNotifier.value = next;
+    _maxActiveEnemies = next.maxSimultaneousEnemies;
+    _stageDirector.updateLiveSwarmConfig(next);
+  }
+
   /// Pairs of equipped dome slot indices connected by active fusions.
   List<({int slotA, int slotB, ElementType elementA, ElementType elementB})>
   get activeFusionSlotLinks {
@@ -386,6 +452,10 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
     if (initialLoadout.isNotEmpty) {
       activateAllEligibleFusions();
+    }
+    if (initialDamageMutation != null) {
+      hiveEngine.applyDamageMutation(initialDamageMutation!);
+      hiveScanNotifier.value = hiveEngine.scanState;
     }
   }
 
@@ -1541,14 +1611,30 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
 
     _stageDirector = StageDirector(
-      waves: StageWaveCatalog.buildStageWaves(stageNumber: stageNumber),
+      waves:
+          customWaves ??
+          StageWaveCatalog.buildStageWaves(
+            stageNumber: stageNumber,
+            swarmConfig: swarmConfigNotifier.value,
+          ),
       seed: _randomSeed,
+      waveBuilder: customWaves == null
+          ? (cfg) => StageWaveCatalog.buildStageWaves(
+              stageNumber: stageNumber,
+              swarmConfig: cfg,
+            )
+          : null,
     );
+    if (initialDamageMutation != null) {
+      hiveEngine.applyDamageMutation(initialDamageMutation!);
+      hiveScanNotifier.value = hiveEngine.scanState;
+    }
     runStateNotifier.value = RunState.initial(
       stageNumber: stageNumber,
       domeMaxHp: runModifiers.domeMaxHp,
       domeMaxShield: runModifiers.domeMaxShield,
       shieldRegenPerSecond: runModifiers.shieldRegenPerSecond,
+      totalWaves: customWaves?.length ?? StageWaveCatalog.totalWaves,
       startingRerolls: runModifiers.startingRerolls,
       infiniteRerolls: runModifiers.infiniteRerolls,
       baseGuardianDamageMultiplier: runModifiers.baseGuardianDamageMultiplier,
@@ -1669,6 +1755,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     floatingCalloutPool.clear();
     performanceMonitor.dispose();
     showDevPerfOverlay.dispose();
+    swarmConfigNotifier.dispose();
     floatingCalloutsEnabled.dispose();
     reducedVfxEnabled.dispose();
     latestRunOutcome.dispose();

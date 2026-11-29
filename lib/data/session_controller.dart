@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../domain/combat/wave_spec.dart';
 import '../domain/hive/hive_config.dart';
 import '../domain/progression/meta_upgrades.dart';
 import '../domain/progression/player_profile.dart';
 import '../domain/progression/run_outcome.dart';
 import '../domain/synergy/fusion_models.dart';
+import '../domain/tutorial/tutorial_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
 import 'noop_save_repository.dart';
 import 'save_repository.dart';
@@ -181,6 +183,51 @@ class SessionController extends ChangeNotifier {
   /// Updates persistent Hive evolution difficulty configuration.
   Future<void> updateHiveConfig(HiveConfig nextConfig) async {
     await _commitProfile(() => _profile.updateHiveConfig(nextConfig));
+  }
+
+  /// Updates persistent player Swarm density, enemy cap, and spawn pace config.
+  Future<void> updateSwarmConfig(SwarmWaveConfig nextConfig) async {
+    await _commitProfile(() {
+      if (_profile.swarmConfig == nextConfig) {
+        return null;
+      }
+      return _profile.copyWith(swarmConfig: nextConfig);
+    });
+  }
+
+  /// Marks tutorial [lessonId] completed and credits one-time [bonusScrap].
+  Future<void> markTutorialCompleted(
+    TutorialLessonId lessonId, {
+    int bonusScrap = 0,
+  }) async {
+    await _commitProfile(() {
+      final firstCompletion = !_profile.completedTutorials.contains(lessonId);
+      final nextCompleted = Set<TutorialLessonId>.from(
+        _profile.completedTutorials,
+      )..add(lessonId);
+      final allDone = nextCompleted.length >= TutorialLessonId.values.length;
+      if (!firstCompletion && (!allDone || _profile.tutorialDismissed)) {
+        return null;
+      }
+      return _profile.copyWith(
+        scrap: firstCompletion && bonusScrap > 0
+            ? _profile.scrap + bonusScrap
+            : _profile.scrap,
+        completedTutorials: nextCompleted,
+        tutorialDismissed: allDone ? true : _profile.tutorialDismissed,
+      );
+    });
+  }
+
+  /// Dismisses the Command Hub new-commander Academy prompt without losing
+  /// access to tutorials in the Field Guide.
+  Future<void> dismissTutorialBanner() async {
+    await _commitProfile(() {
+      if (_profile.tutorialDismissed) {
+        return null;
+      }
+      return _profile.copyWith(tutorialDismissed: true);
+    });
   }
 
   /// Toggles whether floating combat callouts are enabled.

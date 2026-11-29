@@ -82,11 +82,25 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('AEGIS HIVE'), findsOneWidget);
-      expect(find.text('Session-only — progress not saved'), findsOneWidget);
       expect(find.byKey(const Key('hub_deploy_btn')), findsOneWidget);
 
+      await tester.scrollUntilVisible(
+        find.text('Session-only — progress not saved'),
+        200.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Session-only — progress not saved'), findsOneWidget);
+
       // 1. Open Upgrades & Chips drawer and purchase Dome Armor Plating (60 Scrap).
-      await tester.tap(find.byKey(const Key('hub_upgrades_btn')));
+      final upgradesBtn = find.byKey(const Key('hub_upgrades_btn'));
+      await tester.scrollUntilVisible(
+        upgradesBtn,
+        -200.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(upgradesBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(upgradesBtn);
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('upgrade_buy_domeMaxHp')));
@@ -128,7 +142,15 @@ void main() {
       await tester.pumpAndSettle();
 
       // 4. Navigate Command Hub -> Screen 4 (Combat Arena).
-      await tester.tap(find.byKey(const Key('hub_deploy_btn')));
+      final deployBtn = find.byKey(const Key('hub_deploy_btn'));
+      await tester.scrollUntilVisible(
+        deployBtn,
+        -200.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(deployBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(deployBtn);
       await pumpTransition(tester);
       expect(tester.takeException(), isNull);
       expect(find.text('WAVE 1 / 15'), findsOneWidget);
@@ -183,6 +205,11 @@ void main() {
       await tester.tap(hubBtn);
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.text('AEGIS HIVE'),
+        -200.0,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('AEGIS HIVE'), findsOneWidget);
     },
   );

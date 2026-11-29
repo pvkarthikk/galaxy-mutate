@@ -154,6 +154,11 @@ void main() {
         await tester.pump();
 
         final dailyBtn = find.byKey(const Key('hub_daily_challenge_btn'));
+        await tester.scrollUntilVisible(
+          dailyBtn,
+          200.0,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.ensureVisible(dailyBtn);
         await tester.pumpAndSettle();
         await tester.tap(dailyBtn);

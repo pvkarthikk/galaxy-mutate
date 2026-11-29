@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
+import '../combat/wave_spec.dart';
 import '../hive/hive_config.dart';
 import '../synergy/fusion_models.dart';
+import '../tutorial/tutorial_catalog.dart';
 import '../weapons/weapon_id.dart';
 import 'meta_upgrades.dart';
 import 'offline_stats.dart';
@@ -26,10 +28,13 @@ class PlayerProfile {
     required Set<WeaponId> unlockedWeapons,
     required Set<WeaponPairKey> discoveredFusions,
     required this.hiveConfig,
+    this.swarmConfig = const SwarmWaveConfig.standard(),
     this.showFloatingCallouts = true,
     this.reducedVfx = false,
     this.totalRunsPlayed = 0,
     this.totalVictories = 0,
+    Set<TutorialLessonId> completedTutorials = const <TutorialLessonId>{},
+    this.tutorialDismissed = false,
     OfflineAnalyticsStats? analytics,
   }) : clearedStages = Set<int>.unmodifiable(clearedStages),
        upgradeLevels = Map<PermanentUpgradeId, int>.unmodifiable(upgradeLevels),
@@ -37,6 +42,9 @@ class PlayerProfile {
        equippedChips = List<ChipId>.unmodifiable(equippedChips),
        unlockedWeapons = Set<WeaponId>.unmodifiable(unlockedWeapons),
        discoveredFusions = Set<WeaponPairKey>.unmodifiable(discoveredFusions),
+       completedTutorials = Set<TutorialLessonId>.unmodifiable(
+         completedTutorials,
+       ),
        analytics = analytics ?? OfflineAnalyticsStats.empty();
 
   /// Current JSON save schema version.
@@ -61,10 +69,13 @@ class PlayerProfile {
       ),
       discoveredFusions: const <WeaponPairKey>{},
       hiveConfig: const HiveConfig.standard(),
+      swarmConfig: const SwarmWaveConfig.standard(),
       showFloatingCallouts: true,
       reducedVfx: false,
       totalRunsPlayed: 0,
       totalVictories: 0,
+      completedTutorials: const <TutorialLessonId>{},
+      tutorialDismissed: false,
     );
   }
 
@@ -97,10 +108,13 @@ class PlayerProfile {
       unlockedWeapons: Set<WeaponId>.from(WeaponId.values),
       discoveredFusions: Set<WeaponPairKey>.from(source.discoveredFusions),
       hiveConfig: source.hiveConfig,
+      swarmConfig: source.swarmConfig,
       showFloatingCallouts: source.showFloatingCallouts,
       reducedVfx: source.reducedVfx,
       totalRunsPlayed: source.totalRunsPlayed,
       totalVictories: source.totalVictories,
+      completedTutorials: Set<TutorialLessonId>.from(source.completedTutorials),
+      tutorialDismissed: source.tutorialDismissed,
       analytics: source.analytics.deepCopy(),
     );
   }
@@ -221,6 +235,23 @@ class PlayerProfile {
     final hiveConfig = rawHive != null
         ? HiveConfig.fromJson(rawHive)
         : const HiveConfig.standard();
+    final swarmConfig = SwarmWaveConfig.fromJson(
+      SaveSchemaMigrator.safeStringMap(migrated['swarmConfig']),
+    );
+
+    final completedTutorials = <TutorialLessonId>{};
+    final rawTutorials = migrated['completedTutorials'];
+    if (rawTutorials is List<Object?>) {
+      for (final item in rawTutorials) {
+        final name = SaveSchemaMigrator.safeString(item);
+        if (name != null) {
+          final match = _enumByName(TutorialLessonId.values, name);
+          if (match != null) {
+            completedTutorials.add(match);
+          }
+        }
+      }
+    }
 
     final totalRunsPlayed = math.max(
       0,
@@ -247,6 +278,7 @@ class PlayerProfile {
       unlockedWeapons: unlockedWeapons,
       discoveredFusions: discovered,
       hiveConfig: hiveConfig,
+      swarmConfig: swarmConfig,
       showFloatingCallouts: SaveSchemaMigrator.safeBool(
         migrated['showFloatingCallouts'],
         fallback: true,
@@ -257,6 +289,11 @@ class PlayerProfile {
       ),
       totalRunsPlayed: totalRunsPlayed,
       totalVictories: totalVictories,
+      completedTutorials: completedTutorials,
+      tutorialDismissed: SaveSchemaMigrator.safeBool(
+        migrated['tutorialDismissed'],
+        fallback: totalRunsPlayed > 0,
+      ),
       analytics: OfflineAnalyticsStats.fromJson(
         SaveSchemaMigrator.safeStringMap(migrated['analytics']),
       ),
@@ -299,6 +336,9 @@ class PlayerProfile {
   /// Player's configured 2-axis Hive difficulty settings.
   final HiveConfig hiveConfig;
 
+  /// Player's configured wave enemy density, cap & pacing settings.
+  final SwarmWaveConfig swarmConfig;
+
   /// Whether floating combat damage/reaction callouts are shown in arena.
   final bool showFloatingCallouts;
 
@@ -310,6 +350,17 @@ class PlayerProfile {
 
   /// Lifetime Stage Boss victories.
   final int totalVictories;
+
+  /// Completed Commander Academy interactive tutorial lessons.
+  final Set<TutorialLessonId> completedTutorials;
+
+  /// Whether the new-player Commander Academy prompt was dismissed or finished.
+  final bool tutorialDismissed;
+
+  /// Whether the Command Hub should highlight the Commander Academy card.
+  bool get shouldHighlightTutorial =>
+      !tutorialDismissed &&
+      completedTutorials.length < TutorialLessonId.values.length;
 
   /// Offline-only cumulative stats, weapon usage, and recent run history.
   final OfflineAnalyticsStats analytics;
@@ -329,10 +380,13 @@ class PlayerProfile {
       unlockedWeapons: Set<WeaponId>.from(unlockedWeapons),
       discoveredFusions: Set<WeaponPairKey>.from(discoveredFusions),
       hiveConfig: HiveConfig.fromJson(hiveConfig.toJson()),
+      swarmConfig: swarmConfig,
       showFloatingCallouts: showFloatingCallouts,
       reducedVfx: reducedVfx,
       totalRunsPlayed: totalRunsPlayed,
       totalVictories: totalVictories,
+      completedTutorials: Set<TutorialLessonId>.from(completedTutorials),
+      tutorialDismissed: tutorialDismissed,
       analytics: analytics.deepCopy(),
     );
   }
@@ -495,10 +549,13 @@ class PlayerProfile {
     Set<WeaponId>? unlockedWeapons,
     Set<WeaponPairKey>? discoveredFusions,
     HiveConfig? hiveConfig,
+    SwarmWaveConfig? swarmConfig,
     bool? showFloatingCallouts,
     bool? reducedVfx,
     int? totalRunsPlayed,
     int? totalVictories,
+    Set<TutorialLessonId>? completedTutorials,
+    bool? tutorialDismissed,
     OfflineAnalyticsStats? analytics,
   }) {
     final nextHighest = (highestStageUnlocked ?? this.highestStageUnlocked)
@@ -519,10 +576,13 @@ class PlayerProfile {
       unlockedWeapons: unlockedWeapons ?? this.unlockedWeapons,
       discoveredFusions: discoveredFusions ?? this.discoveredFusions,
       hiveConfig: hiveConfig ?? this.hiveConfig,
+      swarmConfig: swarmConfig ?? this.swarmConfig,
       showFloatingCallouts: showFloatingCallouts ?? this.showFloatingCallouts,
       reducedVfx: reducedVfx ?? this.reducedVfx,
       totalRunsPlayed: totalRunsPlayed ?? this.totalRunsPlayed,
       totalVictories: totalVictories ?? this.totalVictories,
+      completedTutorials: completedTutorials ?? this.completedTutorials,
+      tutorialDismissed: tutorialDismissed ?? this.tutorialDismissed,
       analytics: analytics ?? this.analytics,
     );
   }
@@ -534,6 +594,8 @@ class PlayerProfile {
       ..sort();
     final sortedWeapons = unlockedWeapons.map((w) => w.name).toList()..sort();
     final sortedFusions = discoveredFusions.map((k) => k.id).toList()..sort();
+    final sortedTutorials = completedTutorials.map((t) => t.name).toList()
+      ..sort();
 
     return <String, Object?>{
       'schemaVersion': schemaVersion,
@@ -550,10 +612,13 @@ class PlayerProfile {
       'unlockedWeapons': sortedWeapons,
       'discoveredFusions': sortedFusions,
       'hiveConfig': hiveConfig.toJson(),
+      'swarmConfig': swarmConfig.toJson(),
       'showFloatingCallouts': showFloatingCallouts,
       'reducedVfx': reducedVfx,
       'totalRunsPlayed': totalRunsPlayed,
       'totalVictories': totalVictories,
+      'completedTutorials': sortedTutorials,
+      'tutorialDismissed': tutorialDismissed,
       'analytics': analytics.toJson(),
     };
   }
