@@ -11,6 +11,7 @@ class CardDraftModal extends StatelessWidget {
     required this.cards,
     required this.playerLevel,
     required this.rerollsRemaining,
+    this.infiniteRerolls = false,
     required this.onSelectCard,
     required this.onReroll,
   });
@@ -23,6 +24,9 @@ class CardDraftModal extends StatelessWidget {
 
   /// Remaining free rerolls.
   final int rerollsRemaining;
+
+  /// Whether free rerolls are unlimited (God Mode).
+  final bool infiniteRerolls;
 
   /// Callback invoked with card index `0..2`.
   final ValueChanged<int> onSelectCard;
@@ -77,10 +81,14 @@ class CardDraftModal extends StatelessWidget {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: rerollsRemaining > 0 ? onReroll : null,
+                        onPressed: (infiniteRerolls || rerollsRemaining > 0)
+                            ? onReroll
+                            : null,
                         icon: const Icon(Icons.refresh_rounded, size: 18.0),
                         label: Text(
-                          'REROLL ($rerollsRemaining)',
+                          infiniteRerolls
+                              ? 'REROLL (∞)'
+                              : 'REROLL ($rerollsRemaining)',
                           style: const TextStyle(
                             fontWeight: FontWeight.w800,
                             letterSpacing: 0.7,
@@ -89,7 +97,7 @@ class CardDraftModal extends StatelessWidget {
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF9EE8FF),
                           side: BorderSide(
-                            color: rerollsRemaining > 0
+                            color: (infiniteRerolls || rerollsRemaining > 0)
                                 ? const Color(0xAA38BDF8)
                                 : const Color(0x33475569),
                           ),

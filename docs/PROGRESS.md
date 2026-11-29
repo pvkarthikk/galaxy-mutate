@@ -48,6 +48,10 @@ Tracking implementation phases from [`docs/implementation_plan.md`](implementati
   - Engine & combat integration: Stage HP/damage/scrap scaling, boss Blueprint drops & boss-kill heal Chip, Scrap Magnet / Catalyst / Overcharge / Adaptive Core modifiers, and end-of-run summary emission
   - `lib/ui/combo_codex_screen.dart`: Interactive 10×10 Combo Codex grid (`X / 45`) displaying Trigger × Payload combo details on tap
   - Verification Gate: Economy & Codex unit tests, `LocalJsonSaveRepository` atomic round-trip & corruption recovery tests, `ComboCodexScreen` widget test, `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, and `flutter test`
-- [ ] **Phase 7: Ephemeral Session-Only God Mode ("Combo Lab")**
+- [x] **Phase 7: Ephemeral Session-Only God Mode ("Combo Lab")**
+  - `lib/data/noop_save_repository.dart`: Strict memory-only `SaveRepository` (`persistsToDisk == false`) initialized from a deep clone with all 10 weapons, maxed upgrades, all Chips, infinite rerolls, and zero disk references
+  - `lib/data/session_controller.dart`: Manages normal disk saves vs ephemeral God Mode sandbox with runtime invariant guard preventing any disk write in God Mode and clean restoration on exit or restart
+  - Engine & UI Combo Lab: Persistent gold HUD border, `[LAB*]` badge, collapsible `GodModeLabBar` (`+FUSION`, `+MUTATE`, `GOD-SHIELD: ON/OFF`), unlimited `(∞)` draft rerolls, and Pause Menu Combo Codex / God Mode controls
+  - Verification Gate: Isolation tests proving byte-for-byte disk immutability through full God Mode mutations & simulated restarts, `GodModeLabBar` live interaction tests, `dart analyze`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `flutter build apk --debug`
 - [ ] **Phase 8: Complete 5-Screen Flow, Post-Run Debrief & Game Feel Polish**
 - [ ] **Phase 9: Headless Balance Simulation, Full Regression & Release APK**

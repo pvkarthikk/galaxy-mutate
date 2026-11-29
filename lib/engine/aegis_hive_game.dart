@@ -192,6 +192,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Revision counter bumped whenever equipped turrets or fusions change.
   final ValueNotifier<int> loadoutRevision = ValueNotifier<int>(0);
 
+  /// Whether God-Shield invulnerability is active inside Combo Lab.
+  final ValueNotifier<bool> godShieldNotifier = ValueNotifier<bool>(false);
+
   StageDirector _stageDirector;
   final List<EnemyComponent> _activeEnemies = <EnemyComponent>[];
   final Map<int, TurretComponent> _equippedTurrets = <int, TurretComponent>{};
@@ -336,6 +339,79 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       loadoutRevision.value++;
     }
     return added;
+  }
+
+  /// Enables or disables Fortress Dome invulnerability (God Mode Combo Lab).
+  void setGodShield(bool enabled) {
+    godShieldNotifier.value = enabled;
+    runStateNotifier.value = runState.setGodShieldEnabled(enabled);
+  }
+
+  /// Toggles Fortress Dome invulnerability (God Mode Combo Lab).
+  void toggleGodShield() => setGodShield(!godShieldNotifier.value);
+
+  /// Equips both [a] and [b] at Lv.2+ and activates their live Fusion Pair.
+  void labEquipAndFusePair(WeaponId a, WeaponId b) {
+    if (a == b) {
+      return;
+    }
+
+    int? slotA;
+    int? slotB;
+    for (final entry in _equippedTurrets.entries) {
+      if (entry.value.definition.id == a && slotA == null) {
+        slotA = entry.key;
+      } else if (entry.value.definition.id == b && slotB == null) {
+        slotB = entry.key;
+      }
+    }
+
+    slotA ??= _pickLabSlot(
+      excludeSlot: slotB,
+      preferredOrder: const [1, 2, 0, 3],
+    );
+    slotB ??= _pickLabSlot(
+      excludeSlot: slotA,
+      preferredOrder: const [2, 1, 3, 0],
+    );
+
+    final levelA = math.max(2, _equippedTurrets[slotA]?.level ?? 2);
+    final levelB = math.max(2, _equippedTurrets[slotB]?.level ?? 2);
+    equipTurret(slotA, a, level: levelA);
+    equipTurret(slotB, b, level: levelB);
+    activateFusion(a, b);
+    loadoutRevision.value++;
+    _setSynergyCallout('LAB FUSION: ${FusionCatalog.pairFor(a, b).pairName}');
+  }
+
+  int _pickLabSlot({
+    required int? excludeSlot,
+    required List<int> preferredOrder,
+  }) {
+    for (final slot in preferredOrder) {
+      if (slot != excludeSlot && !_equippedTurrets.containsKey(slot)) {
+        return slot;
+      }
+    }
+    for (final slot in preferredOrder) {
+      if (slot != excludeSlot) {
+        return slot;
+      }
+    }
+    return 0;
+  }
+
+  /// Toggles an Axis-1 Damage Mutation live in God Mode Combo Lab.
+  void labToggleDamageMutation(DamageMutationId id) {
+    hiveEngine.toggleDamageMutation(id);
+    hiveScanNotifier.value = hiveEngine.scanState;
+  }
+
+  /// Toggles an Axis-2 Behavioral Mutation live in God Mode Combo Lab.
+  void labToggleBehavioralMutation(BehavioralMutationId id) {
+    final next = hiveEngine.activeBehavioralMutation == id ? null : id;
+    hiveEngine.setBehavioralMutation(next);
+    hiveScanNotifier.value = hiveEngine.scanState;
   }
 
   /// Activates fusions for all distinct equipped weapon pairs at Lv.2+.
@@ -1164,6 +1240,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _combatElapsedSeconds = 0.0;
     _calloutClearTimer = 0.0;
     _runOutcomeEmitted = false;
+    godShieldNotifier.value = false;
     activeDraftOffer.value = null;
     reactionEngine.reset();
     telemetryTracker.reset();
@@ -1265,6 +1342,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     hiveScanNotifier.dispose();
     latestSynergyCallout.dispose();
     loadoutRevision.dispose();
+    godShieldNotifier.dispose();
     runStateNotifier.dispose();
     super.onRemove();
   }

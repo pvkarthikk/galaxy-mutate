@@ -8,18 +8,31 @@ import '../domain/hive/mutations.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../engine/aegis_hive_game.dart';
 import 'card_draft_modal.dart';
+import 'god_mode_lab_bar.dart';
 
 /// Complete 9:16 Combat HUD Overlay with top controls, Hive scan/mutation
 /// chips, XP & Fusion bar, bottom thumb ultimates, and Card Draft modal.
 class CombatHudOverlay extends StatelessWidget {
   /// Creates a [CombatHudOverlay] bound to [game].
-  const CombatHudOverlay({super.key, required this.game});
+  const CombatHudOverlay({
+    super.key,
+    required this.game,
+    this.onOpenCodex,
+    this.onToggleGodMode,
+  });
 
   /// Hosted Flame game instance.
   final AegisHiveGame game;
 
+  /// Optional callback opening the 10×10 Combo Codex screen.
+  final VoidCallback? onOpenCodex;
+
+  /// Optional callback entering/exiting ephemeral God Mode.
+  final VoidCallback? onToggleGodMode;
+
   @override
   Widget build(BuildContext context) {
+    final isGodMode = game.isGodModeSession;
     return ValueListenableBuilder<RunState>(
       valueListenable: game.runStateNotifier,
       builder: (context, state, _) {
@@ -28,6 +41,19 @@ class CombatHudOverlay extends StatelessWidget {
           builder: (context, offer, _) {
             return Stack(
               children: [
+                if (isGodMode)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: const Color(0xAAFFD166),
+                            width: 2.0,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -38,6 +64,7 @@ class CombatHudOverlay extends StatelessWidget {
                       children: [
                         _TopStatusBar(
                           state: state,
+                          isGodMode: isGodMode,
                           onTogglePause: game.togglePause,
                           onToggleSpeed: game.toggleGameSpeed,
                         ),
@@ -54,6 +81,10 @@ class CombatHudOverlay extends StatelessWidget {
                             );
                           },
                         ),
+                        if (isGodMode) ...[
+                          const SizedBox(height: 5.0),
+                          GodModeLabBar(game: game),
+                        ],
                         const SizedBox(height: 5.0),
                         ValueListenableBuilder<int>(
                           valueListenable: game.loadoutRevision,
@@ -102,13 +133,17 @@ class CombatHudOverlay extends StatelessWidget {
                     cards: offer,
                     playerLevel: state.playerLevel,
                     rerollsRemaining: state.rerollsRemaining,
+                    infiniteRerolls: state.infiniteRerolls,
                     onSelectCard: game.selectDraftCard,
                     onReroll: game.rerollDraftOffer,
                   )
                 else if (state.isPaused && state.status == RunStatus.active)
                   _PauseModal(
+                    isGodMode: isGodMode,
                     onResume: () => game.setPaused(false),
                     onRestart: game.restartRun,
+                    onOpenCodex: onOpenCodex,
+                    onToggleGodMode: onToggleGodMode,
                   )
                 else if (state.status != RunStatus.active)
                   _EndRunModal(state: state, onRestart: game.restartRun),
@@ -332,11 +367,13 @@ class CombatHudOverlay extends StatelessWidget {
 class _TopStatusBar extends StatelessWidget {
   const _TopStatusBar({
     required this.state,
+    required this.isGodMode,
     required this.onTogglePause,
     required this.onToggleSpeed,
   });
 
   final RunState state;
+  final bool isGodMode;
   final VoidCallback onTogglePause;
   final VoidCallback onToggleSpeed;
 
@@ -348,7 +385,9 @@ class _TopStatusBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: const Color(0xCC0A1328),
         borderRadius: BorderRadius.circular(12.0),
-        border: Border.all(color: const Color(0x5538BDF8)),
+        border: Border.all(
+          color: isGodMode ? const Color(0xAAFFD166) : const Color(0x5538BDF8),
+        ),
       ),
       child: Row(
         children: [
@@ -374,6 +413,28 @@ class _TopStatusBar extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (isGodMode) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5.0,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0x33FFD166),
+                        borderRadius: BorderRadius.circular(5.0),
+                        border: Border.all(color: const Color(0xCCFFD166)),
+                      ),
+                      child: const Text(
+                        '[LAB*]',
+                        style: TextStyle(
+                          color: Color(0xFFFFD166),
+                          fontSize: 9.0,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4.0),
+                  ],
                   Text(
                     'WAVE ${state.currentWave} / ${state.totalWaves}',
                     style: const TextStyle(
@@ -915,10 +976,19 @@ class _UltimateThumbButton extends StatelessWidget {
 }
 
 class _PauseModal extends StatelessWidget {
-  const _PauseModal({required this.onResume, required this.onRestart});
+  const _PauseModal({
+    required this.isGodMode,
+    required this.onResume,
+    required this.onRestart,
+    this.onOpenCodex,
+    this.onToggleGodMode,
+  });
 
+  final bool isGodMode;
   final VoidCallback onResume;
   final VoidCallback onRestart;
+  final VoidCallback? onOpenCodex;
+  final VoidCallback? onToggleGodMode;
 
   @override
   Widget build(BuildContext context) {
@@ -926,12 +996,17 @@ class _PauseModal extends StatelessWidget {
       color: const Color(0xAA040712),
       child: Center(
         child: Container(
-          width: 260.0,
+          width: 276.0,
           padding: const EdgeInsets.all(20.0),
           decoration: BoxDecoration(
             color: const Color(0xEE0B142A),
             borderRadius: BorderRadius.circular(16.0),
-            border: Border.all(color: const Color(0xFF38BDF8), width: 1.5),
+            border: Border.all(
+              color: isGodMode
+                  ? const Color(0xFFFFD166)
+                  : const Color(0xFF38BDF8),
+              width: 1.5,
+            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -961,6 +1036,39 @@ class _PauseModal extends StatelessWidget {
                   child: const Text('RESTART'),
                 ),
               ),
+              if (onOpenCodex != null) ...[
+                const SizedBox(height: 8.0),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: onOpenCodex,
+                    child: const Text('COMBO CODEX'),
+                  ),
+                ),
+              ],
+              if (onToggleGodMode != null) ...[
+                const SizedBox(height: 10.0),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: onToggleGodMode,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFFFD166),
+                      side: const BorderSide(color: Color(0xAAFFD166)),
+                    ),
+                    child: Text(
+                      isGodMode ? 'EXIT GOD MODE' : 'ENTER GOD MODE',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4.0),
+                const Text(
+                  'Session-only — progress not saved',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+                ),
+              ],
             ],
           ),
         ),
