@@ -102,8 +102,25 @@ jobs:
             (yes || true) | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/release-keystore.jks"
+            printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+            echo "KEYSTORE_PATH=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+          else
+            echo "KEYSTORE_BASE64 secret not set; falling back to debug signing."
+          fi
+
       - name: Build release APK
         id: build
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         shell: bash
         run: |
           SAFE_REF="${GITHUB_REF_NAME//\//-}"
@@ -120,11 +137,14 @@ jobs:
           fi
 
           APK_PATH="build/app/outputs/flutter-apk/${APK_NAME}"
+          SHA_PATH="${APK_PATH}.sha256"
           cp build/app/outputs/flutter-apk/app-release.apk "${APK_PATH}"
+          sha256sum "${APK_PATH}" | awk '{print $1}' > "${SHA_PATH}"
 
           {
             echo "apk_name=${APK_NAME}"
             echo "apk_path=${APK_PATH}"
+            echo "sha_path=${SHA_PATH}"
             echo "artifact_name=galaxy-mutate-apk-${SAFE_REF}"
           } >> "${GITHUB_OUTPUT}"
 
@@ -132,7 +152,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.build.outputs.artifact_name }}
-          path: ${{ steps.build.outputs.apk_path }}
+          path: |
+            ${{ steps.build.outputs.apk_path }}
+            ${{ steps.build.outputs.sha_path }}
           retention-days: 30
 
       - name: Publish GitHub Release
@@ -141,4 +163,6 @@ jobs:
         with:
           name: Galaxy Mutate ${{ github.ref_name }}
           generate_release_notes: true
-          files: ${{ steps.build.outputs.apk_path }}
+          files: |
+            ${{ steps.build.outputs.apk_path }}
+            ${{ steps.build.outputs.sha_path }}

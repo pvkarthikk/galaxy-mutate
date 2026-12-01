@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_update_controller.dart';
 import '../data/session_controller.dart';
 import '../domain/combat/wave_spec.dart';
 import '../domain/progression/combo_codex.dart';
@@ -8,6 +9,7 @@ import '../domain/progression/meta_upgrades.dart';
 import '../domain/progression/player_profile.dart';
 import '../domain/progression/stage_catalog.dart';
 import '../domain/tutorial/tutorial_catalog.dart';
+import '../domain/update/app_update_models.dart';
 import '../domain/weapons/weapon_catalog.dart';
 import '../domain/weapons/weapon_id.dart';
 import '../engine/aegis_hive_game.dart';
@@ -18,29 +20,36 @@ import 'hive_config_screen.dart';
 import 'stats_dashboard_screen.dart';
 
 /// Screen 1: Command Hub coordinating stage selection, hangar upgrades,
-/// Hive config, 10×10 Combo Codex, and ephemeral God Mode entry.
+/// Hive config, 10×10 Combo Codex, self-updates, and ephemeral God Mode entry.
 class CommandHubScreen extends StatelessWidget {
   /// Creates a [CommandHubScreen] bound to [sessionController].
   const CommandHubScreen({
     super.key,
     required this.sessionController,
+    this.updateController,
     this.combatGameFactory,
   });
 
   /// Coordinates normal persistent saves and ephemeral God Mode state.
   final SessionController sessionController;
 
+  /// Optional controller managing GitHub Releases in-app APK self-updates.
+  final AppUpdateController? updateController;
+
   /// Optional custom game factory passed down to [CombatScreen] in tests.
   final AegisHiveGame Function()? combatGameFactory;
 
   @override
   Widget build(BuildContext context) {
+    final notifier = Listenable.merge([sessionController, ?updateController]);
     return AnimatedBuilder(
-      animation: sessionController,
+      animation: notifier,
       builder: (context, _) {
         final profile = sessionController.profile;
         final isGodMode = sessionController.isGodMode;
         final stage = StageCatalog.stageFor(profile.selectedStage);
+        final activeUpdater = updateController;
+        final updateState = activeUpdater?.state;
 
         return Scaffold(
           backgroundColor: AegisHiveGame.spaceBackgroundColor,
@@ -62,6 +71,15 @@ class CommandHubScreen extends StatelessWidget {
                     const SizedBox(height: 8.0),
                     _StorageWarningCard(
                       onDismiss: sessionController.clearStorageError,
+                    ),
+                  ],
+                  if (activeUpdater != null &&
+                      updateState != null &&
+                      updateState.shouldShowBanner) ...[
+                    const SizedBox(height: 8.0),
+                    _AppUpdateBannerCard(
+                      controller: activeUpdater,
+                      updateState: updateState,
                     ),
                   ],
                   const SizedBox(height: 12.0),
@@ -364,6 +382,13 @@ class CommandHubScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (activeUpdater != null && updateState != null) ...[
+                    const SizedBox(height: 12.0),
+                    _AppUpdatesCard(
+                      controller: activeUpdater,
+                      updateState: updateState,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1285,6 +1310,289 @@ class _HubSwarmControlCard extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppUpdateBannerCard extends StatelessWidget {
+  const _AppUpdateBannerCard({
+    required this.controller,
+    required this.updateState,
+  });
+
+  final AppUpdateController controller;
+  final AppUpdateState updateState;
+
+  @override
+  Widget build(BuildContext context) {
+    final release = updateState.availableRelease!;
+    final isError = updateState.stage == AppUpdateStage.error;
+    final accent = isError ? const Color(0xFFFB7185) : const Color(0xFF38BDF8);
+    final showProgress =
+        updateState.stage == AppUpdateStage.downloading ||
+        updateState.stage == AppUpdateStage.verifying;
+
+    return Container(
+      key: const Key('hub_update_banner'),
+      padding: const EdgeInsets.all(12.0),
+      decoration: BoxDecoration(
+        color: isError ? const Color(0xEE240C16) : const Color(0xEE081B2C),
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(color: accent, width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isError
+                    ? Icons.error_outline_rounded
+                    : Icons.system_update_alt_rounded,
+                size: 18.0,
+                color: accent,
+              ),
+              const SizedBox(width: 6.0),
+              Expanded(
+                child: Text(
+                  'UPDATE AVAILABLE • v${release.version.normalized}',
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const Key('hub_update_dismiss_btn'),
+                tooltip: 'Dismiss update banner',
+                visualDensity: VisualDensity.compact,
+                onPressed: updateState.isBusy ? null : controller.dismissBanner,
+                icon: const Icon(
+                  Icons.close,
+                  size: 16.0,
+                  color: Color(0xFF94A3B8),
+                ),
+              ),
+            ],
+          ),
+          if (release.releaseNotes.isNotEmpty) ...[
+            const SizedBox(height: 3.0),
+            Text(
+              release.releaseNotes,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+            ),
+          ],
+          if (updateState.statusMessage != null) ...[
+            const SizedBox(height: 4.0),
+            Text(
+              updateState.statusMessage!,
+              style: TextStyle(
+                color: isError
+                    ? const Color(0xFFFCA5A5)
+                    : const Color(0xFF9EE8FF),
+                fontSize: 11.0,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+          if (showProgress) ...[
+            const SizedBox(height: 8.0),
+            LinearProgressIndicator(
+              value: updateState.stage == AppUpdateStage.downloading
+                  ? updateState.downloadProgress
+                  : null,
+              minHeight: 6.0,
+              backgroundColor: const Color(0xFF1E293B),
+              color: const Color(0xFF38BDF8),
+              borderRadius: BorderRadius.circular(4.0),
+            ),
+          ],
+          const SizedBox(height: 8.0),
+          Wrap(
+            spacing: 8.0,
+            runSpacing: 6.0,
+            children: _buildActions(updateState.stage),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildActions(AppUpdateStage stage) {
+    switch (stage) {
+      case AppUpdateStage.available:
+        return [
+          FilledButton(
+            key: const Key('hub_update_download_btn'),
+            onPressed: controller.downloadAndInstallUpdate,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF38BDF8),
+              foregroundColor: const Color(0xFF050814),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'UPDATE NOW',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+            ),
+          ),
+        ];
+      case AppUpdateStage.permissionRequired:
+        return [
+          FilledButton(
+            key: const Key('hub_update_settings_btn'),
+            onPressed: controller.openInstallPermissionSettings,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFFFD166),
+              foregroundColor: const Color(0xFF050814),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'ALLOW IN SETTINGS',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+            ),
+          ),
+          OutlinedButton(
+            key: const Key('hub_update_install_btn'),
+            onPressed: controller.triggerInstall,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF9EE8FF),
+              side: const BorderSide(color: Color(0x7738BDF8)),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'INSTALL APK',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ];
+      case AppUpdateStage.readyToInstall:
+        return [
+          FilledButton(
+            key: const Key('hub_update_install_btn'),
+            onPressed: controller.triggerInstall,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF34D399),
+              foregroundColor: const Color(0xFF050814),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'INSTALL APK',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+            ),
+          ),
+        ];
+      case AppUpdateStage.error:
+        return [
+          FilledButton(
+            key: const Key('hub_update_retry_btn'),
+            onPressed: controller.downloadAndInstallUpdate,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFFB7185),
+              foregroundColor: const Color(0xFF050814),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'RETRY UPDATE',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+            ),
+          ),
+        ];
+      case AppUpdateStage.idle:
+      case AppUpdateStage.checking:
+      case AppUpdateStage.upToDate:
+      case AppUpdateStage.downloading:
+      case AppUpdateStage.verifying:
+      case AppUpdateStage.installing:
+        return const <Widget>[];
+    }
+  }
+}
+
+class _AppUpdatesCard extends StatelessWidget {
+  const _AppUpdatesCard({required this.controller, required this.updateState});
+
+  final AppUpdateController controller;
+  final AppUpdateState updateState;
+
+  @override
+  Widget build(BuildContext context) {
+    final versionLabel =
+        updateState.currentVersion?.normalized ??
+        controller.fallbackCurrentVersion;
+    final hasHiddenUpdate =
+        updateState.availableRelease != null && updateState.isBannerDismissed;
+    final statusText =
+        updateState.statusMessage ??
+        (updateState.isSelfUpdateEnabled
+            ? 'Direct GitHub Releases updater (no Play Store or Obtainium needed).'
+            : 'Self-updater disabled in this build.');
+
+    return Container(
+      key: const Key('hub_updates_card'),
+      padding: const EdgeInsets.all(12.0),
+      decoration: BoxDecoration(
+        color: const Color(0xEE0A1328),
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(color: const Color(0x4438BDF8)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8.0,
+            runSpacing: 6.0,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'APP VERSION v$versionLabel • DIRECT APK',
+                style: const TextStyle(
+                  color: Color(0xFF9EE8FF),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                ),
+              ),
+              if (updateState.isSelfUpdateEnabled)
+                OutlinedButton(
+                  key: const Key('hub_check_updates_btn'),
+                  onPressed: updateState.isBusy
+                      ? null
+                      : (hasHiddenUpdate
+                            ? controller.unhideBanner
+                            : () => controller.checkForUpdates(silent: false)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF9EE8FF),
+                    side: const BorderSide(color: Color(0x6638BDF8)),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    updateState.stage == AppUpdateStage.checking
+                        ? 'CHECKING...'
+                        : (updateState.isBusy
+                              ? 'UPDATING...'
+                              : (hasHiddenUpdate
+                                    ? 'OPEN UPDATE'
+                                    : 'CHECK FOR UPDATES')),
+                    style: const TextStyle(
+                      fontSize: 11.0,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6.0),
+          Text(
+            statusText,
+            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.0),
           ),
         ],
       ),

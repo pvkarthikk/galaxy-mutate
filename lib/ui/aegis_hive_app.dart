@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_update_controller.dart';
 import '../data/session_controller.dart';
 import '../domain/hive/hive_config.dart';
 import '../domain/weapons/weapon_id.dart';
@@ -10,12 +11,20 @@ import 'command_hub_screen.dart';
 /// Top-level Flutter application hosting either the complete 5-screen flow
 /// (with [sessionController]) or direct combat showcase mode in unit tests.
 class AegisHiveApp extends StatelessWidget {
-  /// Creates [AegisHiveApp], optionally accepting [sessionController] and/or
-  /// a [gameFactory] override for deterministic widget tests.
-  const AegisHiveApp({super.key, this.sessionController, this.gameFactory});
+  /// Creates [AegisHiveApp], optionally accepting [sessionController],
+  /// [updateController], and/or a [gameFactory] override for widget tests.
+  const AegisHiveApp({
+    super.key,
+    this.sessionController,
+    this.updateController,
+    this.gameFactory,
+  });
 
   /// Coordinates persistent offline saves and ephemeral God Mode sessions.
   final SessionController? sessionController;
+
+  /// Optional controller managing GitHub Releases in-app APK self-updates.
+  final AppUpdateController? updateController;
 
   /// Factory used to create the hosted [AegisHiveGame] instance in tests.
   final AegisHiveGame Function()? gameFactory;
@@ -39,6 +48,7 @@ class AegisHiveApp extends StatelessWidget {
       home: session != null
           ? CommandHubScreen(
               sessionController: session,
+              updateController: updateController,
               combatGameFactory: gameFactory,
             )
           : _ShowcaseCombatScreen(
