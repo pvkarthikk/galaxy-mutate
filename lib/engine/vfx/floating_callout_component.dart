@@ -16,8 +16,9 @@ class FloatingCalloutComponent extends PositionComponent {
   String _text = '';
   Color _color = const Color(0xFFFFFFFF);
   double _fontSize = 11.5;
-  double _riseSpeed = 38.0;
+  double _riseSpeed = 42.0;
   double _duration = 0.60;
+  double _popScale = 1.28;
   double _age = 0.0;
   int _lastAlphaBucket = -1;
 
@@ -34,7 +35,8 @@ class FloatingCalloutComponent extends PositionComponent {
     required Color color,
     double fontSize = 11.5,
     double durationSeconds = 0.60,
-    double riseSpeed = 38.0,
+    double riseSpeed = 42.0,
+    double popScale = 1.28,
   }) {
     _pool = pool;
     _released = false;
@@ -43,6 +45,7 @@ class FloatingCalloutComponent extends PositionComponent {
     _fontSize = fontSize;
     _duration = math.max(0.15, durationSeconds);
     _riseSpeed = riseSpeed;
+    _popScale = popScale.clamp(1.0, 1.75);
     _age = 0.0;
     _lastAlphaBucket = -1;
     position.setFrom(startPosition);
@@ -86,14 +89,35 @@ class FloatingCalloutComponent extends PositionComponent {
       removeFromParent();
       return;
     }
-    position.y -= _riseSpeed * dt;
+    final t = (_age / _duration).clamp(0.0, 1.0);
+    // Punchy initial launch decelerating smoothly as the callout hangs briefly.
+    position.y -= _riseSpeed * (1.18 - 0.80 * t) * dt;
   }
 
   @override
   void render(Canvas canvas) {
     final t = (_age / _duration).clamp(0.0, 1.0);
-    _layoutForAlpha(1.0 - t);
-    _painter.paint(canvas, Offset.zero);
+    // Fade stays bright through the first half before dissolving smoothly.
+    final alpha = t < 0.45 ? 1.0 : (1.0 - (t - 0.45) / 0.55).clamp(0.0, 1.0);
+    _layoutForAlpha(alpha);
+
+    // Quick pop-in overshoot (0.72 -> _popScale -> 1.0) in the first 18% of life.
+    final double scale;
+    if (t < 0.08) {
+      final p = t / 0.08;
+      scale = 0.72 + (_popScale - 0.72) * p;
+    } else if (t < 0.22) {
+      final p = (t - 0.08) / 0.14;
+      scale = _popScale + (1.0 - _popScale) * p;
+    } else {
+      scale = 1.0;
+    }
+
+    canvas.save();
+    canvas.translate(size.x / 2, size.y / 2);
+    canvas.scale(scale, scale);
+    _painter.paint(canvas, Offset(-size.x / 2, -size.y / 2));
+    canvas.restore();
   }
 
   @override
@@ -151,7 +175,8 @@ class FloatingCalloutPool {
     required Color color,
     double fontSize = 11.5,
     double durationSeconds = 0.60,
-    double riseSpeed = 38.0,
+    double riseSpeed = 42.0,
+    double popScale = 1.28,
   }) {
     final callout = _pool.acquire()
       ..configure(
@@ -162,6 +187,7 @@ class FloatingCalloutPool {
         fontSize: fontSize,
         durationSeconds: durationSeconds,
         riseSpeed: riseSpeed,
+        popScale: popScale,
       );
     world.add(callout);
   }

@@ -82,6 +82,9 @@ class HitEvent {
     required this.recursionDepth,
     required this.targetX,
     required this.targetY,
+    this.isWeaknessHit = false,
+    this.isResistedHit = false,
+    this.isSuperCrit = false,
     this.triggeredReactions = const <ElementReactionTrigger>[],
   });
 
@@ -120,6 +123,15 @@ class HitEvent {
 
   /// World Y coordinate of the impact.
   final double targetY;
+
+  /// Whether this hit exploited an active Hive mutation weakness.
+  final bool isWeaknessHit;
+
+  /// Whether this hit was mitigated by an active Hive resistance.
+  final bool isResistedHit;
+
+  /// Whether this hit escalated into a high-impact Super-Crit.
+  final bool isSuperCrit;
 
   /// Layer-1 Element Reactions triggered by this hit.
   final List<ElementReactionTrigger> triggeredReactions;

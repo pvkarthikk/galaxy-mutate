@@ -212,8 +212,8 @@ abstract final class StageWaveCatalog {
         swarmConfig.spawnPaceMultiplier == 1.0;
     final paceSqrt = math.sqrt(swarmConfig.swarmDensityMultiplier);
     final interWaveDelay = isBaseline
-        ? 2.0
-        : (2.0 / swarmConfig.spawnPaceMultiplier).clamp(0.6, 4.0);
+        ? 0.9
+        : (0.9 / swarmConfig.spawnPaceMultiplier).clamp(0.4, 2.0);
 
     return List<WaveSpec>.unmodifiable(
       List<WaveSpec>.generate(totalWaves, (index) {
@@ -278,7 +278,7 @@ abstract final class StageWaveCatalog {
           archetype: EnemyArchetype.swarmer,
           count: 5,
           spawnIntervalSeconds: 0.95,
-          initialDelaySeconds: 0.25,
+          initialDelaySeconds: 0.12,
         ),
       ],
       2 => const <SpawnGroup>[

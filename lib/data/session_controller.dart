@@ -250,6 +250,26 @@ class SessionController extends ChangeNotifier {
     });
   }
 
+  /// Toggles procedural combat & UI sound effects.
+  Future<void> setSoundEnabled(bool enabled) async {
+    await _commitProfile(() {
+      if (_profile.soundEnabled == enabled) {
+        return null;
+      }
+      return _profile.copyWith(soundEnabled: enabled);
+    });
+  }
+
+  /// Toggles tactile haptic feedback for combat & UI triggers.
+  Future<void> setHapticsEnabled(bool enabled) async {
+    await _commitProfile(() {
+      if (_profile.hapticsEnabled == enabled) {
+        return null;
+      }
+      return _profile.copyWith(hapticsEnabled: enabled);
+    });
+  }
+
   Future<void> _commitProfile(PlayerProfile? Function() transform) {
     return _enqueue(() async {
       final epoch = _sessionEpoch;

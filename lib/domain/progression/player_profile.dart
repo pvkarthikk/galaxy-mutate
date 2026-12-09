@@ -31,6 +31,8 @@ class PlayerProfile {
     this.swarmConfig = const SwarmWaveConfig.standard(),
     this.showFloatingCallouts = true,
     this.reducedVfx = false,
+    this.soundEnabled = true,
+    this.hapticsEnabled = true,
     this.totalRunsPlayed = 0,
     this.totalVictories = 0,
     Set<TutorialLessonId> completedTutorials = const <TutorialLessonId>{},
@@ -72,6 +74,8 @@ class PlayerProfile {
       swarmConfig: const SwarmWaveConfig.standard(),
       showFloatingCallouts: true,
       reducedVfx: false,
+      soundEnabled: true,
+      hapticsEnabled: true,
       totalRunsPlayed: 0,
       totalVictories: 0,
       completedTutorials: const <TutorialLessonId>{},
@@ -111,6 +115,8 @@ class PlayerProfile {
       swarmConfig: source.swarmConfig,
       showFloatingCallouts: source.showFloatingCallouts,
       reducedVfx: source.reducedVfx,
+      soundEnabled: source.soundEnabled,
+      hapticsEnabled: source.hapticsEnabled,
       totalRunsPlayed: source.totalRunsPlayed,
       totalVictories: source.totalVictories,
       completedTutorials: Set<TutorialLessonId>.from(source.completedTutorials),
@@ -287,6 +293,14 @@ class PlayerProfile {
         migrated['reducedVfx'],
         fallback: false,
       ),
+      soundEnabled: SaveSchemaMigrator.safeBool(
+        migrated['soundEnabled'],
+        fallback: true,
+      ),
+      hapticsEnabled: SaveSchemaMigrator.safeBool(
+        migrated['hapticsEnabled'],
+        fallback: true,
+      ),
       totalRunsPlayed: totalRunsPlayed,
       totalVictories: totalVictories,
       completedTutorials: completedTutorials,
@@ -345,6 +359,12 @@ class PlayerProfile {
   /// Whether reduced-motion / reduced-particle accessibility mode is active.
   final bool reducedVfx;
 
+  /// Whether procedural combat and UI sound effects are enabled.
+  final bool soundEnabled;
+
+  /// Whether tactile haptic feedback is enabled for impacts and UI actions.
+  final bool hapticsEnabled;
+
   /// Lifetime completed/ended runs.
   final int totalRunsPlayed;
 
@@ -383,6 +403,8 @@ class PlayerProfile {
       swarmConfig: swarmConfig,
       showFloatingCallouts: showFloatingCallouts,
       reducedVfx: reducedVfx,
+      soundEnabled: soundEnabled,
+      hapticsEnabled: hapticsEnabled,
       totalRunsPlayed: totalRunsPlayed,
       totalVictories: totalVictories,
       completedTutorials: Set<TutorialLessonId>.from(completedTutorials),
@@ -552,6 +574,8 @@ class PlayerProfile {
     SwarmWaveConfig? swarmConfig,
     bool? showFloatingCallouts,
     bool? reducedVfx,
+    bool? soundEnabled,
+    bool? hapticsEnabled,
     int? totalRunsPlayed,
     int? totalVictories,
     Set<TutorialLessonId>? completedTutorials,
@@ -579,6 +603,8 @@ class PlayerProfile {
       swarmConfig: swarmConfig ?? this.swarmConfig,
       showFloatingCallouts: showFloatingCallouts ?? this.showFloatingCallouts,
       reducedVfx: reducedVfx ?? this.reducedVfx,
+      soundEnabled: soundEnabled ?? this.soundEnabled,
+      hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
       totalRunsPlayed: totalRunsPlayed ?? this.totalRunsPlayed,
       totalVictories: totalVictories ?? this.totalVictories,
       completedTutorials: completedTutorials ?? this.completedTutorials,
@@ -615,6 +641,8 @@ class PlayerProfile {
       'swarmConfig': swarmConfig.toJson(),
       'showFloatingCallouts': showFloatingCallouts,
       'reducedVfx': reducedVfx,
+      'soundEnabled': soundEnabled,
+      'hapticsEnabled': hapticsEnabled,
       'totalRunsPlayed': totalRunsPlayed,
       'totalVictories': totalVictories,
       'completedTutorials': sortedTutorials,

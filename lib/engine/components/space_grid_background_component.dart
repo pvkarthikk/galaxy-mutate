@@ -109,7 +109,7 @@ class SpaceGridBackgroundComponent extends PositionComponent
 
   @override
   void onTapDown(TapDownEvent event) {
-    game.clearForceFocus();
+    game.handleArenaBackgroundTap(event.localPosition);
     event.handled = true;
   }
 

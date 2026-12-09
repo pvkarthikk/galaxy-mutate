@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_update_controller.dart';
@@ -6,6 +8,7 @@ import '../domain/combat/wave_spec.dart';
 import '../domain/progression/combo_codex.dart';
 import '../domain/progression/daily_challenge.dart';
 import '../domain/progression/meta_upgrades.dart';
+import '../domain/progression/next_goal_tracker.dart';
 import '../domain/progression/player_profile.dart';
 import '../domain/progression/stage_catalog.dart';
 import '../domain/tutorial/tutorial_catalog.dart';
@@ -50,6 +53,7 @@ class CommandHubScreen extends StatelessWidget {
         final stage = StageCatalog.stageFor(profile.selectedStage);
         final activeUpdater = updateController;
         final updateState = activeUpdater?.state;
+        final nextGoal = NextGoalTracker.computeNextGoal(profile);
 
         return Scaffold(
           backgroundColor: AegisHiveGame.spaceBackgroundColor,
@@ -120,7 +124,14 @@ class CommandHubScreen extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 14.0),
                     ),
                   ),
-                  const SizedBox(height: 12.0),
+                  if (nextGoal != null && !profile.shouldHighlightTutorial) ...[
+                    const SizedBox(height: 10.0),
+                    _HubNextGoalBannerCard(
+                      goal: nextGoal,
+                      onTap: () => _openGoalTarget(context, nextGoal),
+                    ),
+                  ],
+                  const SizedBox(height: 10.0),
                   _HubNavCard(
                     cardKey: const Key('hub_upgrades_btn'),
                     icon: Icons.memory_rounded,
@@ -196,6 +207,13 @@ class CommandHubScreen extends StatelessWidget {
                       },
                       onDismiss: sessionController.dismissTutorialBanner,
                     ),
+                    if (nextGoal != null) ...[
+                      const SizedBox(height: 8.0),
+                      _HubNextGoalBannerCard(
+                        goal: nextGoal,
+                        onTap: () => _openGoalTarget(context, nextGoal),
+                      ),
+                    ],
                   ],
                   const SizedBox(height: 8.0),
                   _HubNavCard(
@@ -378,6 +396,52 @@ class CommandHubScreen extends StatelessWidget {
                             onChanged:
                                 sessionController.setShowFloatingCallouts,
                           ),
+                          const Divider(height: 1.0, color: Color(0xFF1E293B)),
+                          SwitchListTile.adaptive(
+                            key: const Key('hub_sound_switch'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'SOUND EFFECTS',
+                              style: TextStyle(
+                                color: Color(0xFFE6F1FF),
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Procedural weapon, crit, reaction, and UI synth audio.',
+                              style: TextStyle(
+                                color: Color(0xFF94A3B8),
+                                fontSize: 10.5,
+                              ),
+                            ),
+                            value: profile.soundEnabled,
+                            activeThumbColor: const Color(0xFF34D399),
+                            onChanged: sessionController.setSoundEnabled,
+                          ),
+                          const Divider(height: 1.0, color: Color(0xFF1E293B)),
+                          SwitchListTile.adaptive(
+                            key: const Key('hub_haptics_switch'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'HAPTIC FEEDBACK',
+                              style: TextStyle(
+                                color: Color(0xFFE6F1FF),
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Tactile pulses on crits, ultimates, boss kills, and taps.',
+                              style: TextStyle(
+                                color: Color(0xFF94A3B8),
+                                fontSize: 10.5,
+                              ),
+                            ),
+                            value: profile.hapticsEnabled,
+                            activeThumbColor: const Color(0xFF34D399),
+                            onChanged: sessionController.setHapticsEnabled,
+                          ),
                         ],
                       ),
                     ),
@@ -398,8 +462,32 @@ class CommandHubScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _openUpgradesDrawer(BuildContext context) async {
-    var activeTab = 0;
+  void _openGoalTarget(BuildContext context, NextGoalSummary goal) {
+    switch (goal.kind) {
+      case NextGoalKind.weaponUnlock:
+        _openUpgradesDrawer(context, initialTab: 2);
+      case NextGoalKind.chipUnlock:
+        _openUpgradesDrawer(context, initialTab: 1);
+      case NextGoalKind.upgradeMilestone:
+      case NextGoalKind.upgradeLevel:
+        _openUpgradesDrawer(context, initialTab: 0);
+      case NextGoalKind.codexMilestone:
+        Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => ComboCodexScreen(
+              discoveredFusions: sessionController.profile.discoveredFusions,
+              isGodMode: sessionController.isGodMode,
+            ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _openUpgradesDrawer(
+    BuildContext context, {
+    int initialTab = 0,
+  }) async {
+    var activeTab = initialTab;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -912,6 +1000,13 @@ class _UpgradeListTile extends StatelessWidget {
     final level = profile.upgradeLevel(spec.id);
     final nextCost = profile.nextUpgradeCost(spec.id);
     final affordable = profile.canAffordUpgrade(spec.id);
+    final nextMilestone = spec.nextMilestoneAfter(level);
+    final unlockedPerks = spec.milestones
+        .where((m) => level >= m.requiredLevel)
+        .toList(growable: false);
+    final progress = nextCost == null || nextCost <= 0
+        ? 1.0
+        : (profile.scrap / nextCost).clamp(0.0, 1.0);
 
     return Card(
       color: const Color(0xFF101D3A),
@@ -925,9 +1020,52 @@ class _UpgradeListTile extends StatelessWidget {
             fontWeight: FontWeight.w800,
           ),
         ),
-        subtitle: Text(
-          spec.description,
-          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              spec.description,
+              style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+            ),
+            if (unlockedPerks.isNotEmpty) ...[
+              const SizedBox(height: 3.0),
+              Text(
+                'ACTIVE PERKS: ${unlockedPerks.map((m) => m.name).join(' • ')}',
+                style: const TextStyle(
+                  color: Color(0xFF34D399),
+                  fontSize: 10.0,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+            if (nextMilestone != null) ...[
+              const SizedBox(height: 3.0),
+              Text(
+                'NEXT PERK LV.${nextMilestone.requiredLevel}: ${nextMilestone.name} — ${nextMilestone.effectSummary}',
+                style: TextStyle(
+                  color: level + 1 == nextMilestone.requiredLevel
+                      ? const Color(0xFFFFD166)
+                      : const Color(0xFF9EE8FF),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            if (nextCost != null && !affordable) ...[
+              const SizedBox(height: 5.0),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3.0),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 3.5,
+                  backgroundColor: const Color(0xFF1E293B),
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF38BDF8),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
         trailing: nextCost == null
             ? const Text(
@@ -965,6 +1103,9 @@ class _ChipListTile extends StatelessWidget {
     final unlocked = profile.unlockedChips.contains(spec.id);
     final equipped = profile.equippedChips.contains(spec.id);
     final affordable = profile.canAffordChip(spec.id);
+    final progress = spec.scrapCost <= 0
+        ? 1.0
+        : (profile.scrap / spec.scrapCost).clamp(0.0, 1.0);
 
     return Card(
       color: const Color(0xFF101D3A),
@@ -978,9 +1119,28 @@ class _ChipListTile extends StatelessWidget {
             fontWeight: FontWeight.w800,
           ),
         ),
-        subtitle: Text(
-          spec.description,
-          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              spec.description,
+              style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+            ),
+            if (!unlocked && !affordable) ...[
+              const SizedBox(height: 5.0),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3.0),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 3.5,
+                  backgroundColor: const Color(0xFF1E293B),
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF34D399),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
         trailing: unlocked
             ? OutlinedButton(
@@ -1014,6 +1174,9 @@ class _WeaponUnlockTile extends StatelessWidget {
     final def = WeaponCatalog.definitionFor(weaponId);
     final unlocked = profile.unlockedWeapons.contains(def.id);
     final affordable = profile.canUnlockWeapon(def.id);
+    final progress =
+        (profile.blueprints / MetaProgressionCatalog.weaponUnlockBlueprintCost)
+            .clamp(0.0, 1.0);
 
     return Card(
       color: const Color(0xFF101D3A),
@@ -1027,9 +1190,28 @@ class _WeaponUnlockTile extends StatelessWidget {
             fontWeight: FontWeight.w800,
           ),
         ),
-        subtitle: Text(
-          def.description,
-          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              def.description,
+              style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+            ),
+            if (!unlocked && !affordable) ...[
+              const SizedBox(height: 5.0),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3.0),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 3.5,
+                  backgroundColor: const Color(0xFF1E293B),
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFFFFD166),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
         trailing: unlocked
             ? const Text(
@@ -1047,6 +1229,101 @@ class _WeaponUnlockTile extends StatelessWidget {
                   '${MetaProgressionCatalog.weaponUnlockBlueprintCost} BP',
                 ),
               ),
+      ),
+    );
+  }
+}
+
+class _HubNextGoalBannerCard extends StatelessWidget {
+  const _HubNextGoalBannerCard({required this.goal, required this.onTap});
+
+  final NextGoalSummary goal;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = goal.isReady
+        ? const Color(0xFFFFD166)
+        : const Color(0xFF38BDF8);
+    return Material(
+      key: const Key('hub_next_goal_card'),
+      color: goal.isReady ? const Color(0xEE1E1809) : const Color(0xEE0A1328),
+      borderRadius: BorderRadius.circular(12.0),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12.0),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 9.0),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12.0),
+            border: Border.all(
+              color: accent.withValues(alpha: goal.isReady ? 0.9 : 0.55),
+              width: goal.isReady ? 1.4 : 1.0,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    goal.isReady
+                        ? Icons.auto_awesome_rounded
+                        : Icons.flag_rounded,
+                    size: 14.0,
+                    color: accent,
+                  ),
+                  const SizedBox(width: 6.0),
+                  Expanded(
+                    child: Text(
+                      goal.isReady
+                          ? 'READY: ${goal.title.toUpperCase()}'
+                          : 'NEXT UNLOCK: ${goal.title.toUpperCase()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6.0),
+                  Text(
+                    '${math.min(goal.currentValue, goal.targetValue)}/${goal.targetValue} ${goal.unitLabel}',
+                    style: const TextStyle(
+                      color: Color(0xFFE6F1FF),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 2.0),
+                  Icon(Icons.chevron_right_rounded, size: 16.0, color: accent),
+                ],
+              ),
+              const SizedBox(height: 5.0),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4.0),
+                child: LinearProgressIndicator(
+                  value: goal.progress,
+                  minHeight: 4.5,
+                  backgroundColor: const Color(0xFF1E293B),
+                  valueColor: AlwaysStoppedAnimation<Color>(accent),
+                ),
+              ),
+              const SizedBox(height: 4.0),
+              Text(
+                goal.subtitle,
+                style: const TextStyle(
+                  color: Color(0xFFCBD5E1),
+                  fontSize: 11.0,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

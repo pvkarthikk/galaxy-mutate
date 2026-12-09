@@ -6,6 +6,7 @@ import 'package:flutter/painting.dart';
 import '../../domain/arena_constants.dart';
 import '../../domain/combat/element_type.dart';
 import '../aegis_hive_game.dart';
+import '../feedback/feedback_service.dart';
 import 'enemy_component.dart';
 import 'guardian_projectile_component.dart';
 
@@ -41,6 +42,7 @@ class GuardianWeaponComponent extends PositionComponent
   double _muzzleFlashTimer = 0.0;
   double _recoilOffset = 0.0;
   double _animTime = 0.0;
+  int _shotCounter = 0;
 
   final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
   final Paint _strokePaint = Paint()
@@ -62,9 +64,14 @@ class GuardianWeaponComponent extends PositionComponent
       _recoilOffset = math.max(0.0, _recoilOffset - 28.0 * dt);
     }
 
+    final fullShieldBoost =
+        game.runModifiers.hasFullShieldOverclock &&
+            game.runState.shieldRatio >= 0.999
+        ? 1.20
+        : 1.0;
     _cooldownSeconds = math.max(
       0.0,
-      _cooldownSeconds - dt * game.fireRateMultiplier,
+      _cooldownSeconds - dt * game.fireRateMultiplier * fullShieldBoost,
     );
 
     final target = game.selectCurrentTarget();
@@ -91,6 +98,7 @@ class GuardianWeaponComponent extends PositionComponent
     _muzzleFlashTimer = 0.0;
     _recoilOffset = 0.0;
     _animTime = 0.0;
+    _shotCounter = 0;
     angle = 0.0;
   }
 
@@ -102,22 +110,53 @@ class GuardianWeaponComponent extends PositionComponent
       dir.normalize();
     }
 
+    _shotCounter++;
     final state = game.runState;
-    final applyStatus =
+    final mods = game.runModifiers;
+    final ammoInfused =
         state.guardianElement != ElementType.kinetic ||
-        state.guardianDamageMultiplier > 1.0;
-    final spawnPos = position + dir * 18.0;
-    final projectile = GuardianProjectileComponent(
-      startPosition: spawnPos,
-      velocity: dir * projectileSpeed,
-      damage: damage * state.guardianDamageMultiplier,
-      speed: projectileSpeed,
-      element: state.guardianElement,
-      applyElementStatus: applyStatus,
-      targetEnemy: target,
-      ownerGuardian: this,
+        state.guardianDamageMultiplier >
+            mods.baseGuardianDamageMultiplier + 0.05;
+    final applyStatus = ammoInfused || mods.hasGuardianCatalyst;
+    final critChance = mods.hasGuardianCatalyst ? 0.08 : 0.0;
+    final isTwinSalvo = mods.hasGuardianTwinSalvo && (_shotCounter % 5 == 0);
+    final perp = Vector2(-dir.y, dir.x);
+    final offsets = isTwinSalvo
+        ? const <double>[-7.5, 7.5]
+        : const <double>[0.0];
+
+    for (final lat in offsets) {
+      final spawnPos = position + dir * 18.0 + perp * lat;
+      final projectile = GuardianProjectileComponent(
+        startPosition: spawnPos,
+        velocity: dir * projectileSpeed,
+        damage:
+            damage *
+            state.guardianDamageMultiplier *
+            (isTwinSalvo ? 0.80 : 1.0),
+        speed: projectileSpeed,
+        element: state.guardianElement,
+        applyElementStatus: applyStatus,
+        critChance: critChance,
+        hasSignatureAmmoPerk: ammoInfused,
+        canExecuteLowHp: mods.hasGuardianExecute,
+        piercesRemaining:
+            (ammoInfused && state.guardianElement == ElementType.energy)
+            ? 1
+            : 0,
+        targetEnemy: target,
+        ownerGuardian: this,
+      );
+      game.world.add(projectile);
+    }
+
+    game.feedbackService.playSfx(
+      GameSfxKind.guardianFire,
+      pitchScale: isTwinSalvo
+          ? 1.18
+          : (state.overdriveUlt.isActive ? 1.12 : 1.0),
+      volume: isTwinSalvo ? 0.88 : 0.72,
     );
-    game.world.add(projectile);
   }
 
   @override

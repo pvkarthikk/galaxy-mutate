@@ -89,6 +89,8 @@ class _CombatScreenState extends State<CombatScreen>
           isGodModeSession: session.isGodMode,
           showFloatingCallouts: profile.showFloatingCallouts,
           reducedVfx: profile.reducedVfx,
+          soundEnabled: profile.soundEnabled,
+          hapticsEnabled: profile.hapticsEnabled,
           dailyChallengeDateKey: challenge?.dateKey,
           initialLoadout: tutorial != null
               ? tutorial.starterLoadout
@@ -138,17 +140,27 @@ class _CombatScreenState extends State<CombatScreen>
     });
   }
 
+  PageRoute<void> _instantRoute(WidgetBuilder builder) {
+    return PageRouteBuilder<void>(
+      pageBuilder: (context, _, _) => builder(context),
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+    );
+  }
+
   void _openDebrief(RunOutcomeSummary outcome) {
     Navigator.of(context).pushReplacement<void, void>(
-      MaterialPageRoute<void>(
-        builder: (debriefContext) => PostRunDebriefScreen(
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 120),
+        reverseTransitionDuration: const Duration(milliseconds: 100),
+        pageBuilder: (debriefContext, _, _) => PostRunDebriefScreen(
           sessionController: widget.sessionController,
           outcome: outcome,
           isGodMode: _game.isGodModeSession,
           onRetryStage: () {
             Navigator.of(debriefContext).pushReplacement<void, void>(
-              MaterialPageRoute<void>(
-                builder: (_) => CombatScreen(
+              _instantRoute(
+                (_) => CombatScreen(
                   sessionController: widget.sessionController,
                   dailyChallenge: widget.dailyChallenge,
                   tutorialStage: widget.tutorialStage,
@@ -166,8 +178,8 @@ class _CombatScreenState extends State<CombatScreen>
                   final nextLesson =
                       TutorialCatalog.all[widget.tutorialStage!.lessonNumber];
                   Navigator.of(debriefContext).pushReplacement<void, void>(
-                    MaterialPageRoute<void>(
-                      builder: (_) => CombatScreen(
+                    _instantRoute(
+                      (_) => CombatScreen(
                         sessionController: widget.sessionController,
                         tutorialStage: nextLesson,
                         gameFactory: widget.gameFactory,
@@ -189,8 +201,8 @@ class _CombatScreenState extends State<CombatScreen>
                         unawaited(
                           Navigator.of(debriefContext)
                               .pushReplacement<void, void>(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => CombatScreen(
+                                _instantRoute(
+                                  (_) => CombatScreen(
                                     sessionController: widget.sessionController,
                                     gameFactory: widget.gameFactory,
                                   ),
@@ -201,6 +213,8 @@ class _CombatScreenState extends State<CombatScreen>
                     : null),
           onReturnToHub: () => Navigator.of(debriefContext).pop(),
         ),
+        transitionsBuilder: (_, animation, _, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }
@@ -301,6 +315,22 @@ class _CombatScreenState extends State<CombatScreen>
             unawaited(
               widget.sessionController.setReducedVfx(
                 _game.reducedVfxEnabled.value,
+              ),
+            );
+          },
+          onToggleSound: () {
+            _game.toggleSound();
+            unawaited(
+              widget.sessionController.setSoundEnabled(
+                _game.soundEnabledNotifier.value,
+              ),
+            );
+          },
+          onToggleHaptics: () {
+            _game.toggleHaptics();
+            unawaited(
+              widget.sessionController.setHapticsEnabled(
+                _game.hapticsEnabledNotifier.value,
               ),
             );
           },

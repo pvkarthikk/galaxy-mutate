@@ -9,6 +9,7 @@ import '../../domain/weapons/weapon_catalog.dart';
 import '../../domain/weapons/weapon_id.dart';
 import '../aegis_hive_game.dart';
 import '../entities/enemy_component.dart';
+import '../feedback/feedback_service.dart';
 import '../vfx/beam_vfx_component.dart';
 import '../vfx/hazard_zone_component.dart';
 import '../vfx/pooled_projectile_component.dart';
@@ -39,6 +40,8 @@ class TurretComponent extends PositionComponent
   int _weaponGeneration = 0;
   double _cooldownSeconds = 0.0;
   double _jamRemainingSeconds = 0.0;
+  double _jamDurationTotal = 1.0;
+  double _jamImmunityRemaining = 0.0;
   double _sweepPhase = 0.0;
   double _aimAngle = 0.0;
   double _recoilOffset = 0.0;
@@ -61,10 +64,26 @@ class TurretComponent extends PositionComponent
   /// Whether this turret is currently jammed by an EMP effect.
   bool get isJammed => _jamRemainingSeconds > 0;
 
+  /// Whether this turret currently has post-jam EMP immunity grace.
+  bool get isJamImmune => _jamImmunityRemaining > 0;
+
+  /// Whether an EMP Disruptor can currently jam this turret.
+  bool get canBeJammed => !isJammed && !isJamImmune;
+
+  /// Remaining EMP jam progress in `[0.0, 1.0]` for the visual jam countdown ring.
+  double get jamProgress => isJammed && _jamDurationTotal > 0
+      ? (_jamRemainingSeconds / _jamDurationTotal).clamp(0.0, 1.0)
+      : 0.0;
+
   final Paint _socketGlowPaint = Paint()..style = PaintingStyle.fill;
   final Paint _ringPaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeWidth = 1.6;
+  final Paint _jamArcPaint = Paint()
+    ..color = const Color(0xFF38BDF8)
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 2.6;
   final Paint _pipPaint = Paint();
 
   static Vector2 _slotVector(int index) {
@@ -91,11 +110,13 @@ class TurretComponent extends PositionComponent
     }
   }
 
-  /// Temporarily disables this turret for [seconds].
+  /// Temporarily disables this turret for [seconds] unless protected by grace.
   void jam(double seconds) {
-    if (seconds > _jamRemainingSeconds) {
-      _jamRemainingSeconds = seconds;
+    if (!canBeJammed || seconds <= 0) {
+      return;
     }
+    _jamRemainingSeconds = seconds;
+    _jamDurationTotal = seconds;
   }
 
   @override
@@ -112,9 +133,16 @@ class TurretComponent extends PositionComponent
     if (_muzzleFlashTimer > 0) {
       _muzzleFlashTimer = math.max(0.0, _muzzleFlashTimer - dt);
     }
+    if (_jamImmunityRemaining > 0) {
+      _jamImmunityRemaining = math.max(0.0, _jamImmunityRemaining - dt);
+    }
 
     if (_jamRemainingSeconds > 0) {
       _jamRemainingSeconds = math.max(0.0, _jamRemainingSeconds - dt);
+      if (_jamRemainingSeconds <= 0.0) {
+        // Grant 3.0s EMP immunity after recovering so multiple disruptors never perma-jam.
+        _jamImmunityRemaining = 3.0;
+      }
       return;
     }
 
@@ -170,6 +198,11 @@ class TurretComponent extends PositionComponent
     _recoilOffset = 4.0;
     _muzzleFlashTimer = 0.11;
     final elementColor = AegisHiveGame.colorForElement(_definition.element);
+    game.feedbackService.playSfx(
+      turretFireSfxForElement(_definition.element),
+      pitchScale: 0.96 + (_level * 0.03),
+      volume: 0.82,
+    );
 
     switch (_definition.deliveryKind) {
       case WeaponDeliveryKind.coneProjectiles:
@@ -725,6 +758,15 @@ class TurretComponent extends PositionComponent
         ? Color.lerp(color, const Color(0xFFFFD166), 0.45)!
         : color.withValues(alpha: 0.72);
     canvas.drawCircle(center, 15.2, _ringPaint);
+    if (isJammed && jamProgress > 0.0) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: 17.4),
+        -math.pi / 2,
+        2 * math.pi * jamProgress,
+        false,
+        _jamArcPaint,
+      );
+    }
 
     // Rotated, recoiling mechanical turret weapon assembly.
     canvas.save();

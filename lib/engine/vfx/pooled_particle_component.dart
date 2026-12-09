@@ -17,6 +17,8 @@ class SparkParticleComponent extends PositionComponent {
   double _age = 0.0;
   double _lifetime = 0.25;
   double _startRadius = 3.0;
+  double _gravityY = 0.0;
+  bool _diamondGlint = false;
   Color _color = const Color(0xFFFFFFFF);
   final Paint _paint = Paint()..style = PaintingStyle.fill;
 
@@ -28,6 +30,8 @@ class SparkParticleComponent extends PositionComponent {
     required Color color,
     double radius = 3.0,
     double lifetimeSeconds = 0.25,
+    double gravityY = 0.0,
+    bool diamondGlint = false,
   }) {
     _pool = pool;
     _released = false;
@@ -36,6 +40,8 @@ class SparkParticleComponent extends PositionComponent {
     _color = color;
     _startRadius = radius;
     _lifetime = math.max(0.05, lifetimeSeconds);
+    _gravityY = gravityY;
+    _diamondGlint = diamondGlint;
     _age = 0.0;
     size.setValues(radius * 2, radius * 2);
   }
@@ -51,17 +57,31 @@ class SparkParticleComponent extends PositionComponent {
       removeFromParent();
       return;
     }
+    if (_gravityY != 0.0) {
+      _velocity.y += _gravityY * dt;
+    }
     position.addScaled(_velocity, dt);
-    _velocity.scale(math.exp(-5.0 * dt));
+    _velocity.scale(math.exp(-(_gravityY != 0.0 ? 2.2 : 5.0) * dt));
   }
 
   @override
   void render(Canvas canvas) {
     final t = (_age / _lifetime).clamp(0.0, 1.0);
     final alpha = 1.0 - t;
-    final radius = _startRadius * (1.0 - 0.55 * t);
+    final radius = _startRadius * (1.0 - 0.50 * t);
+    final center = Offset(size.x / 2, size.y / 2);
     _paint.color = _color.withValues(alpha: alpha);
-    canvas.drawCircle(Offset(size.x / 2, size.y / 2), radius, _paint);
+    if (_diamondGlint) {
+      final path = Path()
+        ..moveTo(center.dx, center.dy - radius * 1.35)
+        ..lineTo(center.dx + radius * 0.9, center.dy)
+        ..lineTo(center.dx, center.dy + radius * 1.35)
+        ..lineTo(center.dx - radius * 0.9, center.dy)
+        ..close();
+      canvas.drawPath(path, _paint);
+    } else {
+      canvas.drawCircle(center, radius, _paint);
+    }
   }
 
   @override
@@ -73,6 +93,8 @@ class SparkParticleComponent extends PositionComponent {
     }
     _pool = null;
     _age = 0.0;
+    _gravityY = 0.0;
+    _diamondGlint = false;
     _velocity.setZero();
     super.onRemove();
   }
@@ -137,6 +159,31 @@ class ParticlePool {
           lifetimeSeconds: 0.22 + _random.nextDouble() * 0.12,
         );
       world.add(spark);
+    }
+  }
+
+  /// Emits [count] golden diamond scrap glints arcing gently toward the dome.
+  void spawnScrapGlint(
+    World world, {
+    required Vector2 origin,
+    int count = 2,
+    Color color = const Color(0xFFFFD166),
+  }) {
+    for (var i = 0; i < count; i++) {
+      final vx = (_random.nextDouble() * 2.0 - 1.0) * 65.0;
+      final vy = -55.0 - _random.nextDouble() * 45.0;
+      final glint = _pool.acquire()
+        ..configure(
+          pool: this,
+          startPosition: origin,
+          velocity: Vector2(vx, vy),
+          color: color,
+          radius: 3.1,
+          lifetimeSeconds: 0.44 + _random.nextDouble() * 0.14,
+          gravityY: 290.0,
+          diamondGlint: true,
+        );
+      world.add(glint);
     }
   }
 

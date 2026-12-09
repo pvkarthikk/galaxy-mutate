@@ -46,7 +46,12 @@ class CardDraftEngine {
   ///
   /// When at least one Damage or Behavioral mutation is active, Slot 1 (`[0]`)
   /// strictly picks a card countering an active mutation's weakness.
-  List<DraftCard> generateOffer(DraftContext context) {
+  /// When [preferUpgradeOrFusion] is `true` (Tactical Reroll Cache Lv.2),
+  /// guarantees a Gold Fusion or Turret Upgrade card if eligible.
+  List<DraftCard> generateOffer(
+    DraftContext context, {
+    bool preferUpgradeOrFusion = false,
+  }) {
     final allCandidates = _buildAllCandidates(context);
     final chosen = <DraftCard>[];
     final usedIds = <String>{};
@@ -65,6 +70,27 @@ class CardDraftEngine {
       final pick = fusionCandidates[_random.nextInt(fusionCandidates.length)];
       chosen.add(pick);
       usedIds.add(pick.id);
+    }
+
+    if (preferUpgradeOrFusion &&
+        chosen.length < 3 &&
+        !chosen.any(
+          (c) =>
+              c.kind == DraftCardKind.fusionCard ||
+              c.kind == DraftCardKind.weaponUpgrade,
+        )) {
+      final upgrades = allCandidates
+          .where(
+            (c) =>
+                c.kind == DraftCardKind.weaponUpgrade &&
+                !usedIds.contains(c.id),
+          )
+          .toList(growable: false);
+      if (upgrades.isNotEmpty) {
+        final pick = upgrades[_random.nextInt(upgrades.length)];
+        chosen.add(pick);
+        usedIds.add(pick.id);
+      }
     }
 
     final remainingPool = allCandidates
@@ -201,14 +227,25 @@ class CardDraftEngine {
         continue;
       }
       final def = WeaponCatalog.definitionFor(entry.value.weaponId);
+      final currentStats = def.statsForLevel(entry.value.level);
       final nextLevel = entry.value.level + 1;
+      final nextStats = def.statsForLevel(nextLevel);
+      final deltaNotes = <String>[];
+      if (nextStats.projectileCount > currentStats.projectileCount) {
+        final diff = nextStats.projectileCount - currentStats.projectileCount;
+        deltaNotes.add('+$diff shot${diff == 1 ? '' : 's'}');
+      }
+      if (nextLevel == 2) {
+        deltaNotes.add('Unlocks Fusions');
+      }
+      final extra = deltaNotes.isEmpty ? '' : ' • ${deltaNotes.join(' • ')}';
       candidates.add(
         DraftCard(
           id: 'upgrade_${entry.key}_${def.id.name}_lv$nextLevel',
           kind: DraftCardKind.weaponUpgrade,
           title: '${def.displayName} Lv.$nextLevel',
           subtitle:
-              'Upgrade T${entry.key + 1} ${def.displayName} (${def.element.displayName}).',
+              'Upgrade T${entry.key + 1} ${def.displayName} (${def.element.displayName})$extra.',
           element: def.element,
           weaponId: def.id,
           targetSlotIndex: entry.key,
@@ -241,7 +278,7 @@ class CardDraftEngine {
       }
     }
 
-    // Guardian Elemental Ammo boosts.
+    // Guardian Elemental Ammo boosts with signature mechanics.
     for (final element in ElementType.values) {
       candidates.add(_guardianAmmoCard(element));
     }
@@ -260,12 +297,18 @@ class CardDraftEngine {
   }
 
   DraftCard _guardianAmmoCard(ElementType element) {
+    final perk = switch (element) {
+      ElementType.kinetic => 'Knockback slug (+15% dmg)',
+      ElementType.thermal => 'Incendiary splash blast (+15% dmg)',
+      ElementType.electric => 'Chains arc spark to nearby foe (+15% dmg)',
+      ElementType.energy => 'Pierces through 1 extra enemy (+15% dmg)',
+      ElementType.swarmControl => 'Spawns homing micro-wasp on kill (+15% dmg)',
+    };
     return DraftCard(
       id: 'guardian_ammo_${element.name}',
       kind: DraftCardKind.guardianAmmo,
       title: '${element.displayName} Guardian Ammo',
-      subtitle:
-          'Infuse Guardian rounds with ${element.displayName} (+15% dmg).',
+      subtitle: 'Infuse Guardian with ${element.displayName}: $perk.',
       element: element,
     );
   }

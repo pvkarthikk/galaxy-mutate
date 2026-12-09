@@ -32,6 +32,8 @@ class CombatArenaScaffold extends StatelessWidget {
     this.onToggleGodMode,
     this.onToggleFloatingCallouts,
     this.onToggleReducedVfx,
+    this.onToggleSound,
+    this.onToggleHaptics,
     this.onExitToHub,
     this.onOpenDebrief,
   });
@@ -62,6 +64,12 @@ class CombatArenaScaffold extends StatelessWidget {
 
   /// Optional callback persisting/toggling reduced-motion VFX mode.
   final VoidCallback? onToggleReducedVfx;
+
+  /// Optional callback persisting/toggling procedural sound effects.
+  final VoidCallback? onToggleSound;
+
+  /// Optional callback persisting/toggling tactile haptics.
+  final VoidCallback? onToggleHaptics;
 
   /// Optional callback exiting back to Command Hub.
   final VoidCallback? onExitToHub;
@@ -112,6 +120,8 @@ class CombatArenaScaffold extends StatelessWidget {
                                 state: state,
                                 isGodMode: isGodMode,
                                 canCallNextWave: game.canCallNextWaveEarly,
+                                isWaveSpawningComplete:
+                                    game.isWaveSpawningComplete,
                                 onTogglePause: game.togglePause,
                                 onToggleSpeed: game.toggleGameSpeed,
                                 onCallNextWave: game.callNextWaveEarly,
@@ -235,12 +245,19 @@ class CombatArenaScaffold extends StatelessWidget {
                                 },
                               ),
                               const SizedBox(height: 5.0),
-                              _BottomThumbBar(
-                                state: state,
-                                onTriggerOverdrive: game.triggerOverdrivePulse,
-                                onTriggerOrbital: game.triggerOrbitalSweep,
-                                onCyclePriority: game.cycleTargetPriority,
-                                onClearFocus: game.clearForceFocus,
+                              ValueListenableBuilder<UltimateId?>(
+                                valueListenable: game.bufferedUltimateNotifier,
+                                builder: (context, bufferedUlt, _) {
+                                  return _BottomThumbBar(
+                                    state: state,
+                                    bufferedUltimate: bufferedUlt,
+                                    onTriggerOverdrive:
+                                        game.triggerOverdrivePulse,
+                                    onTriggerOrbital: game.triggerOrbitalSweep,
+                                    onCyclePriority: game.cycleTargetPriority,
+                                    onClearFocus: game.clearForceFocus,
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -275,6 +292,8 @@ class CombatArenaScaffold extends StatelessWidget {
                       isGodMode: isGodMode,
                       floatingCalloutsNotifier: game.floatingCalloutsEnabled,
                       reducedVfxNotifier: game.reducedVfxEnabled,
+                      soundEnabledNotifier: game.soundEnabledNotifier,
+                      hapticsEnabledNotifier: game.hapticsEnabledNotifier,
                       swarmConfigNotifier: game.swarmConfigNotifier,
                       onResume: () => game.setPaused(false),
                       onRestart: game.restartRun,
@@ -283,6 +302,8 @@ class CombatArenaScaffold extends StatelessWidget {
                           game.toggleFloatingCallouts,
                       onToggleReducedVfx:
                           onToggleReducedVfx ?? game.toggleReducedVfx,
+                      onToggleSound: onToggleSound ?? game.toggleSound,
+                      onToggleHaptics: onToggleHaptics ?? game.toggleHaptics,
                       onUpdateSwarmConfig:
                           onUpdateSwarmConfig ?? game.updateLiveSwarmConfig,
                       onOpenCodex: onOpenCodex,
@@ -524,6 +545,7 @@ class _TopStatusBar extends StatelessWidget {
     required this.state,
     required this.isGodMode,
     required this.canCallNextWave,
+    required this.isWaveSpawningComplete,
     required this.onTogglePause,
     required this.onToggleSpeed,
     required this.onCallNextWave,
@@ -532,6 +554,7 @@ class _TopStatusBar extends StatelessWidget {
   final RunState state;
   final bool isGodMode;
   final bool canCallNextWave;
+  final bool isWaveSpawningComplete;
   final VoidCallback onTogglePause;
   final VoidCallback onToggleSpeed;
   final VoidCallback onCallNextWave;
@@ -677,13 +700,25 @@ class _TopStatusBar extends StatelessWidget {
           if (canCallNextWave) ...[
             const SizedBox(width: 4.0),
             Tooltip(
-              message: 'Send Next Wave',
+              message: isWaveSpawningComplete
+                  ? 'Send Next Wave (+Scrap Bounty & -2.5s Ult CD)'
+                  : 'Send Next Wave Early (+Scrap Bounty & -2.5s Ult CD)',
               child: OutlinedButton(
                 key: const Key('hud_btn_next_wave'),
                 onPressed: onCallNextWave,
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF34D399),
-                  side: const BorderSide(color: Color(0x9934D399)),
+                  backgroundColor: isWaveSpawningComplete
+                      ? const Color(0x33FFD166)
+                      : null,
+                  foregroundColor: isWaveSpawningComplete
+                      ? const Color(0xFFFFD166)
+                      : const Color(0xFF34D399),
+                  side: BorderSide(
+                    color: isWaveSpawningComplete
+                        ? const Color(0xDDFFD166)
+                        : const Color(0x9934D399),
+                    width: isWaveSpawningComplete ? 1.4 : 1.0,
+                  ),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   minimumSize: const Size(28.0, 24.0),
                   padding: const EdgeInsets.symmetric(
@@ -891,18 +926,33 @@ class _XpProgressBar extends StatelessWidget {
   final RunState state;
   final bool fusionReady;
 
+  static Color _streakColor(int tier) {
+    return switch (tier) {
+      >= 4 => const Color(0xFFFF8FAB),
+      3 => const Color(0xFFFFD166),
+      2 => const Color(0xFF34D399),
+      _ => const Color(0xFF38BDF8),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final streak = state.comboStreak;
+    final showStreak = streak.count >= 2;
+    final streakColor = _streakColor(streak.tier);
     final accent = fusionReady
         ? const Color(0xFFFFD166)
-        : const Color(0xFF38BDF8);
+        : (streak.tier >= 3 ? streakColor : const Color(0xFF38BDF8));
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
       decoration: BoxDecoration(
         color: const Color(0xFF0A1226),
         borderRadius: BorderRadius.circular(8.0),
         border: Border.all(
-          color: accent.withValues(alpha: fusionReady ? 0.9 : 0.4),
+          color: accent.withValues(
+            alpha: fusionReady || streak.tier >= 2 ? 0.9 : 0.4,
+          ),
         ),
       ),
       child: Row(
@@ -915,7 +965,33 @@ class _XpProgressBar extends StatelessWidget {
               fontWeight: FontWeight.w800,
             ),
           ),
-          const SizedBox(width: 8.0),
+          if (showStreak) ...[
+            const SizedBox(width: 5.0),
+            Container(
+              key: const Key('hud_combo_streak_badge'),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 4.5,
+                vertical: 0.5,
+              ),
+              decoration: BoxDecoration(
+                color: streakColor.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(4.0),
+                border: Border.all(color: streakColor.withValues(alpha: 0.85)),
+              ),
+              child: Text(
+                streak.tier > 0
+                    ? 'x${streak.count} ${streak.tierLabel}'
+                    : 'x${streak.count}',
+                style: TextStyle(
+                  color: streakColor,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 6.0),
           Expanded(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(4.0),
@@ -927,7 +1003,7 @@ class _XpProgressBar extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 8.0),
+          const SizedBox(width: 6.0),
           Text(
             fusionReady
                 ? 'FUSION READY'
@@ -1107,6 +1183,7 @@ class _TurretSlotStrip extends StatelessWidget {
 class _BottomThumbBar extends StatelessWidget {
   const _BottomThumbBar({
     required this.state,
+    required this.bufferedUltimate,
     required this.onTriggerOverdrive,
     required this.onTriggerOrbital,
     required this.onCyclePriority,
@@ -1114,6 +1191,7 @@ class _BottomThumbBar extends StatelessWidget {
   });
 
   final RunState state;
+  final UltimateId? bufferedUltimate;
   final VoidCallback onTriggerOverdrive;
   final VoidCallback onTriggerOrbital;
   final VoidCallback onCyclePriority;
@@ -1129,6 +1207,7 @@ class _BottomThumbBar extends StatelessWidget {
             ult: state.overdriveUlt,
             icon: Icons.bolt_rounded,
             accent: const Color(0xFF38BDF8),
+            isBuffered: bufferedUltimate == UltimateId.overdrivePulse,
             onPressed: onTriggerOverdrive,
           ),
         ),
@@ -1218,6 +1297,7 @@ class _BottomThumbBar extends StatelessWidget {
             ult: state.orbitalUlt,
             icon: Icons.health_and_safety_rounded,
             accent: const Color(0xFF34D399),
+            isBuffered: bufferedUltimate == UltimateId.orbitalRepair,
             onPressed: onTriggerOrbital,
           ),
         ),
@@ -1231,22 +1311,30 @@ class _UltimateThumbButton extends StatelessWidget {
     required this.ult,
     required this.icon,
     required this.accent,
+    required this.isBuffered,
     required this.onPressed,
   });
 
   final UltimateState ult;
   final IconData icon;
   final Color accent;
+  final bool isBuffered;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final ready = ult.isReady;
+    final canBuffer =
+        !ready &&
+        ult.remainingCooldownSeconds <=
+            AegisHiveGame.ultimateInputBufferSeconds;
+    final activeBorder = ready || isBuffered;
+
     return Material(
-      color: ready ? const Color(0xFF0E2242) : const Color(0xFF0A1328),
+      color: activeBorder ? const Color(0xFF0E2242) : const Color(0xFF0A1328),
       borderRadius: BorderRadius.circular(12.0),
       child: InkWell(
-        onTap: ready ? onPressed : null,
+        onTap: (ready || canBuffer) ? onPressed : null,
         borderRadius: BorderRadius.circular(12.0),
         child: Container(
           height: 34.0,
@@ -1254,8 +1342,10 @@ class _UltimateThumbButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12.0),
             border: Border.all(
-              color: ready ? accent : const Color(0x4464748B),
-              width: ready ? 1.4 : 1.0,
+              color: isBuffered
+                  ? const Color(0xFFFFD166)
+                  : (ready ? accent : const Color(0x4464748B)),
+              width: activeBorder ? 1.4 : 1.0,
             ),
           ),
           child: Row(
@@ -1272,13 +1362,17 @@ class _UltimateThumbButton extends StatelessWidget {
                       strokeWidth: 2.2,
                       backgroundColor: const Color(0xFF1E293B),
                       valueColor: AlwaysStoppedAnimation<Color>(
-                        ready ? accent : const Color(0xFF64748B),
+                        isBuffered
+                            ? const Color(0xFFFFD166)
+                            : (ready ? accent : const Color(0xFF64748B)),
                       ),
                     ),
                     Icon(
                       icon,
                       size: 11.0,
-                      color: ready ? accent : const Color(0xFF64748B),
+                      color: isBuffered
+                          ? const Color(0xFFFFD166)
+                          : (ready ? accent : const Color(0xFF64748B)),
                     ),
                   ],
                 ),
@@ -1289,13 +1383,17 @@ class _UltimateThumbButton extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    ready
-                        ? ult.shortLabel
-                        : '${ult.remainingCooldownSeconds.ceil()}s',
+                    isBuffered
+                        ? 'QUEUED'
+                        : (ready
+                              ? ult.shortLabel
+                              : '${ult.remainingCooldownSeconds.ceil()}s'),
                     maxLines: 1,
                     softWrap: false,
                     style: TextStyle(
-                      color: ready ? accent : const Color(0xFF94A3B8),
+                      color: isBuffered
+                          ? const Color(0xFFFFD166)
+                          : (ready ? accent : const Color(0xFF94A3B8)),
                       fontSize: 10.0,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.3,
@@ -1316,11 +1414,15 @@ class _PauseModal extends StatelessWidget {
     required this.isGodMode,
     required this.floatingCalloutsNotifier,
     required this.reducedVfxNotifier,
+    required this.soundEnabledNotifier,
+    required this.hapticsEnabledNotifier,
     required this.swarmConfigNotifier,
     required this.onResume,
     required this.onRestart,
     required this.onToggleCallouts,
     required this.onToggleReducedVfx,
+    required this.onToggleSound,
+    required this.onToggleHaptics,
     required this.onUpdateSwarmConfig,
     this.onOpenCodex,
     this.onOpenFieldGuide,
@@ -1331,11 +1433,15 @@ class _PauseModal extends StatelessWidget {
   final bool isGodMode;
   final ValueNotifier<bool> floatingCalloutsNotifier;
   final ValueNotifier<bool> reducedVfxNotifier;
+  final ValueNotifier<bool> soundEnabledNotifier;
+  final ValueNotifier<bool> hapticsEnabledNotifier;
   final ValueNotifier<SwarmWaveConfig> swarmConfigNotifier;
   final VoidCallback onResume;
   final VoidCallback onRestart;
   final VoidCallback onToggleCallouts;
   final VoidCallback onToggleReducedVfx;
+  final VoidCallback onToggleSound;
+  final VoidCallback onToggleHaptics;
   final ValueChanged<SwarmWaveConfig> onUpdateSwarmConfig;
   final VoidCallback? onOpenCodex;
   final VoidCallback? onOpenFieldGuide;
@@ -1389,6 +1495,54 @@ class _PauseModal extends StatelessWidget {
                     onPressed: onRestart,
                     child: const Text('RESTART'),
                   ),
+                ),
+                const SizedBox(height: 8.0),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: soundEnabledNotifier,
+                        builder: (context, soundOn, _) {
+                          return OutlinedButton(
+                            key: const Key('pause_btn_sound'),
+                            onPressed: onToggleSound,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6.0,
+                              ),
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(soundOn ? 'SFX: ON' : 'SFX: OFF'),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 6.0),
+                    Expanded(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: hapticsEnabledNotifier,
+                        builder: (context, hapticsOn, _) {
+                          return OutlinedButton(
+                            key: const Key('pause_btn_haptics'),
+                            onPressed: onToggleHaptics,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6.0,
+                              ),
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                hapticsOn ? 'HAPTICS: ON' : 'HAPTICS: OFF',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8.0),
                 ValueListenableBuilder<bool>(

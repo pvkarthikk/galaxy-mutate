@@ -76,6 +76,7 @@ class CardDraftModal extends StatelessWidget {
                     for (var i = 0; i < cards.length; i++) ...[
                       _DraftCardTile(
                         card: cards[i],
+                        index: i,
                         onTap: () => onSelectCard(i),
                       ),
                       if (i < cards.length - 1) const SizedBox(height: 7.0),
@@ -120,9 +121,14 @@ class CardDraftModal extends StatelessWidget {
 }
 
 class _DraftCardTile extends StatelessWidget {
-  const _DraftCardTile({required this.card, required this.onTap});
+  const _DraftCardTile({
+    required this.card,
+    required this.index,
+    required this.onTap,
+  });
 
   final DraftCard card;
+  final int index;
   final VoidCallback onTap;
 
   @override
@@ -135,75 +141,98 @@ class _DraftCardTile extends StatelessWidget {
         ? const Color(0xFF281F0B)
         : const Color(0xFF101D3A);
 
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(12.0),
-      child: InkWell(
-        onTap: onTap,
+    return TweenAnimationBuilder<double>(
+      key: ValueKey<String>('${card.title}_${card.subtitle}_$index'),
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: 110 + index * 28),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) {
+        return Opacity(
+          opacity: t,
+          child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
+        );
+      },
+      child: Material(
+        color: bgColor,
         borderRadius: BorderRadius.circular(12.0),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(10.0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12.0),
-            border: Border.all(color: borderColor, width: 1.5),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 6.0,
-                runSpacing: 4.0,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (card.isCounterSlot)
-                    _TagChip(
-                      label: card.counterReason ?? 'COUNTER PICK',
-                      color: const Color(0xFF34D399),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12.0),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10.0),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12.0),
+              border: Border.all(color: borderColor, width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6.0,
+                  runSpacing: 4.0,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (card.isCounterSlot)
+                      _TagChip(
+                        label: card.counterReason ?? 'COUNTER PICK',
+                        color: const Color(0xFF34D399),
+                      ),
+                    if (card.isGoldFusion)
+                      const _TagChip(
+                        label: 'FUSION CARD',
+                        color: Color(0xFFFFD166),
+                      ),
+                    if (card.kind == DraftCardKind.guardianAmmo)
+                      _TagChip(label: 'SIGNATURE AMMO', color: elementColor),
+                    if (card.kind == DraftCardKind.weaponUpgrade &&
+                        card.nextLevel == 2)
+                      const _TagChip(
+                        label: 'FUSION UNLOCK',
+                        color: Color(0xFFFFD166),
+                      ),
+                    ElementBadge(element: card.element, uppercase: true),
+                  ],
+                ),
+                const SizedBox(height: 6.0),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _DraftCardVisualBadge(
+                      card: card,
+                      elementColor: elementColor,
                     ),
-                  if (card.isGoldFusion)
-                    const _TagChip(
-                      label: 'FUSION CARD',
-                      color: Color(0xFFFFD166),
-                    ),
-                  ElementBadge(element: card.element, uppercase: true),
-                ],
-              ),
-              const SizedBox(height: 6.0),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  _DraftCardVisualBadge(card: card, elementColor: elementColor),
-                  const SizedBox(width: 10.0),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          card.title,
-                          style: TextStyle(
-                            color: card.isGoldFusion
-                                ? const Color(0xFFFFE58F)
-                                : const Color(0xFFE6F1FF),
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
+                    const SizedBox(width: 10.0),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            card.title,
+                            style: TextStyle(
+                              color: card.isGoldFusion
+                                  ? const Color(0xFFFFE58F)
+                                  : const Color(0xFFE6F1FF),
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 4.0),
-                        Text(
-                          card.subtitle,
-                          style: const TextStyle(
-                            color: Color(0xFFCBD5E1),
-                            fontSize: 12.0,
-                            height: 1.25,
+                          const SizedBox(height: 4.0),
+                          Text(
+                            card.subtitle,
+                            style: const TextStyle(
+                              color: Color(0xFFCBD5E1),
+                              fontSize: 12.0,
+                              height: 1.25,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

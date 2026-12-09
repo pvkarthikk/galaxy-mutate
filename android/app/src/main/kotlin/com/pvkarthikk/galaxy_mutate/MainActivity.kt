@@ -17,7 +17,9 @@ import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
     private val updaterChannelName = "com.pvkarthikk.galaxy_mutate/updater"
+    private val sfxChannelName = "com.pvkarthikk.galaxy_mutate/sfx"
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val sfxPlayer = ProceduralSfxPlayer()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -40,6 +42,26 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            sfxChannelName,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "play" -> {
+                    val id = call.argument<String>("id") ?: "uiClick"
+                    val pitch = call.argument<Double>("pitch") ?: 1.0
+                    val volume = call.argument<Double>("volume") ?: 1.0
+                    sfxPlayer.play(id, pitch, volume)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        sfxPlayer.release()
+        super.onDestroy()
     }
 
     private fun readInstalledVersion(): Map<String, Any> {

@@ -15,6 +15,7 @@ import '../domain/combat/stage_director.dart';
 import '../domain/combat/status_effect.dart';
 import '../domain/combat/target_priority.dart';
 import '../domain/combat/target_selector.dart';
+import '../domain/combat/ultimate_skill.dart';
 import '../domain/combat/wave_spec.dart';
 import '../domain/draft/card_draft_engine.dart';
 import '../domain/draft/draft_card.dart';
@@ -35,6 +36,8 @@ import 'aegis_hive_world.dart';
 import 'debug/performance_monitor.dart';
 import 'entities/enemy_component.dart';
 import 'entities/guardian_projectile_component.dart';
+import 'entities/salvage_drone_component.dart';
+import 'feedback/feedback_service.dart';
 import 'vfx/beam_vfx_component.dart';
 import 'vfx/floating_callout_component.dart';
 import 'vfx/hazard_zone_component.dart';
@@ -61,6 +64,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     this.isGodModeSession = false,
     bool showFloatingCallouts = true,
     bool reducedVfx = false,
+    bool soundEnabled = true,
+    bool hapticsEnabled = true,
+    GameFeedbackService? feedbackService,
     int? maxActiveEnemies,
     this.maxActiveProjectiles = 180,
     bool? enablePerformanceMonitor,
@@ -77,6 +83,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
        swarmConfigNotifier = ValueNotifier<SwarmWaveConfig>(swarmConfig),
        floatingCalloutsEnabled = ValueNotifier<bool>(showFloatingCallouts),
        reducedVfxEnabled = ValueNotifier<bool>(reducedVfx),
+       soundEnabledNotifier = ValueNotifier<bool>(soundEnabled),
+       hapticsEnabledNotifier = ValueNotifier<bool>(hapticsEnabled),
+       feedbackService =
+           feedbackService ??
+           PlatformGameFeedbackService(
+             soundEnabled: soundEnabled,
+             hapticsEnabled: hapticsEnabled,
+             randomSeed: randomSeed,
+           ),
        hiveEngine = HiveEvolutionEngine(config: hiveConfig),
        draftEngine = CardDraftEngine(
          random: randomSeed == null ? null : math.Random(randomSeed + 31),
@@ -247,6 +262,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether reduced-motion / reduced-particle accessibility mode is active.
   final ValueNotifier<bool> reducedVfxEnabled;
 
+  /// Whether procedural combat and UI sound effects are enabled.
+  final ValueNotifier<bool> soundEnabledNotifier;
+
+  /// Whether tactile haptic feedback is enabled.
+  final ValueNotifier<bool> hapticsEnabledNotifier;
+
+  /// Procedural audio and haptic feedback service.
+  final GameFeedbackService feedbackService;
+
   /// Latest finished run outcome emitted on Victory or Defeat.
   final ValueNotifier<RunOutcomeSummary?> latestRunOutcome =
       ValueNotifier<RunOutcomeSummary?>(null);
@@ -265,6 +289,10 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Whether God-Shield invulnerability is active inside Combo Lab.
   final ValueNotifier<bool> godShieldNotifier = ValueNotifier<bool>(false);
 
+  /// Ultimate queued via the 0.35s input buffer, or `null` when none buffered.
+  final ValueNotifier<UltimateId?> bufferedUltimateNotifier =
+      ValueNotifier<UltimateId?>(null);
+
   /// Development-only combat and frame telemetry monitor (disabled in release).
   late final PerformanceMonitor performanceMonitor;
 
@@ -274,6 +302,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   late StageDirector _stageDirector;
   final List<EnemyComponent> _activeEnemies = <EnemyComponent>[];
   final Map<int, TurretComponent> _equippedTurrets = <int, TurretComponent>{};
+  final Set<String> _weaknessMarkedKillIds = <String>{};
   EnemyComponent? _cachedTarget;
   bool _targetCacheValid = false;
   math.Random _vfxRandom;
@@ -283,8 +312,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   double _calloutClearTimer = 0.0;
   double _shakeTimeRemaining = 0.0;
   double _shakeIntensity = 0.0;
+  double _hitStopRemaining = 0.0;
+  double _hitStopCooldown = 0.0;
+  double _ultBufferRemaining = 0.0;
+  bool _isBootstrappingLoadout = false;
   bool _isLoadedOnce = false;
   bool _isDisposed = false;
+
+  /// Whether the simulation is currently paused for a brief hit-stop impact.
+  bool get isInHitStop => _hitStopRemaining > 0.0;
 
   DamageResolver _createDamageResolver() {
     return DamageResolver(
@@ -309,6 +345,135 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _shakeTimeRemaining = math.max(_shakeTimeRemaining, durationSeconds);
   }
 
+  /// Triggers brief micro hit-stop freeze frames for heavy impacts.
+  ///
+  /// Automatically disabled in [reducedVfxEnabled] mode and bounded to `75ms`
+  /// with a cooldown guard so rapid reaction chains never stutter combat.
+  void triggerHitStop(double durationSeconds, {bool ignoreCooldown = false}) {
+    if (reducedVfxEnabled.value ||
+        !durationSeconds.isFinite ||
+        durationSeconds <= 0) {
+      return;
+    }
+    if (!ignoreCooldown && _hitStopCooldown > 0.0) {
+      return;
+    }
+    final clamped = durationSeconds.clamp(0.0, 0.075);
+    _hitStopRemaining = math.max(_hitStopRemaining, clamped);
+    if (!ignoreCooldown) {
+      _hitStopCooldown = 0.45;
+    }
+  }
+
+  /// Triggers a translucent decaying radial screen vignette flash in [world].
+  void triggerScreenFlash(
+    Color color, {
+    double intensity = 0.24,
+    double durationSeconds = 0.22,
+  }) {
+    if (_isDisposed || reducedVfxEnabled.value || !world.isLoaded) {
+      return;
+    }
+    world.screenFlash.trigger(
+      color: color,
+      intensity: intensity,
+      durationSeconds: durationSeconds,
+    );
+  }
+
+  /// Spawns an archetype-scaled explosion ring, spark burst, and scrap glints
+  /// when [enemy] is destroyed.
+  void spawnEnemyDeathVfx(EnemyComponent enemy) {
+    if (_isDisposed || !world.isLoaded) {
+      return;
+    }
+    final origin = enemy.position.clone();
+    final accent = enemy.archetypeAccentColor;
+    final reduced = reducedVfxEnabled.value;
+    final isStageBoss = enemy.stats.archetype == EnemyArchetype.stageBoss;
+    final isMiniBoss = enemy.stats.archetype == EnemyArchetype.miniBoss;
+
+    world.add(
+      ShockwaveRingComponent(
+        center: origin,
+        color: isStageBoss
+            ? const Color(0xFF34D399)
+            : (isMiniBoss ? const Color(0xFFFFD166) : accent),
+        startRadius: math.max(5.0, enemy.stats.radius * 0.45),
+        endRadius: isStageBoss
+            ? 128.0
+            : (isMiniBoss ? 86.0 : enemy.stats.radius * 2.25),
+        durationSeconds: isStageBoss ? 0.42 : (isMiniBoss ? 0.34 : 0.22),
+        strokeWidth: isStageBoss ? 4.4 : (isMiniBoss ? 3.4 : 2.2),
+      ),
+    );
+    if ((isMiniBoss || isStageBoss) && !reduced) {
+      world.add(
+        ShockwaveRingComponent(
+          center: origin,
+          color: const Color(0xFFFFFFFF),
+          startRadius: 8.0,
+          endRadius: isStageBoss ? 88.0 : 54.0,
+          durationSeconds: 0.26,
+          strokeWidth: 2.4,
+        ),
+      );
+    }
+
+    final sparkCount = switch (enemy.stats.archetype) {
+      EnemyArchetype.swarmer => reduced ? 2 : 6,
+      EnemyArchetype.flanker => reduced ? 2 : 8,
+      EnemyArchetype.bruiser => reduced ? 3 : 10,
+      EnemyArchetype.miniBoss => reduced ? 5 : 18,
+      EnemyArchetype.stageBoss => reduced ? 7 : 26,
+    };
+    particlePool.spawnBurst(
+      world,
+      origin: origin,
+      color: accent,
+      count: sparkCount,
+      speed: isStageBoss ? 195.0 : (isMiniBoss ? 160.0 : 118.0),
+      radius: isStageBoss ? 3.8 : (isMiniBoss ? 3.2 : 2.5),
+    );
+
+    if (!reduced) {
+      final glintCount = isStageBoss ? 7 : (isMiniBoss ? 4 : 1);
+      particlePool.spawnScrapGlint(world, origin: origin, count: glintCount);
+    }
+  }
+
+  /// Spawns a celebratory ring and spark burst at dome turret socket [slotIndex].
+  void spawnTurretSocketBurst(
+    int slotIndex,
+    Color color, {
+    bool isGold = false,
+  }) {
+    if (_isDisposed || !world.isLoaded || slotIndex < 0 || slotIndex > 3) {
+      return;
+    }
+    final slot = ArenaConstants.turretSlotPosition(slotIndex);
+    final origin = Vector2(slot.x, slot.y);
+    final ringColor = isGold ? const Color(0xFFFFD166) : color;
+    world.add(
+      ShockwaveRingComponent(
+        center: origin,
+        color: ringColor,
+        startRadius: 10.0,
+        endRadius: isGold ? 54.0 : 38.0,
+        durationSeconds: isGold ? 0.32 : 0.24,
+        strokeWidth: isGold ? 3.2 : 2.2,
+      ),
+    );
+    particlePool.spawnBurst(
+      world,
+      origin: origin,
+      color: ringColor,
+      count: reducedVfxEnabled.value ? 2 : (isGold ? 10 : 6),
+      speed: isGold ? 120.0 : 90.0,
+      radius: isGold ? 2.8 : 2.2,
+    );
+  }
+
   /// Toggles floating damage and reaction callouts in arena.
   void toggleFloatingCallouts() {
     setFloatingCalloutsEnabled(!floatingCalloutsEnabled.value);
@@ -330,8 +495,30 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (enabled) {
       _shakeTimeRemaining = 0.0;
       _shakeIntensity = 0.0;
+      _hitStopRemaining = 0.0;
       camera.viewfinder.position = Vector2.zero();
+      if (world.isLoaded) {
+        world.screenFlash.reset();
+      }
     }
+  }
+
+  /// Toggles procedural combat and UI sound effects.
+  void toggleSound() => setSoundEnabled(!soundEnabledNotifier.value);
+
+  /// Updates whether procedural combat and UI sound effects are active.
+  void setSoundEnabled(bool enabled) {
+    soundEnabledNotifier.value = enabled;
+    feedbackService.soundEnabled = enabled;
+  }
+
+  /// Toggles tactile haptic feedback.
+  void toggleHaptics() => setHapticsEnabled(!hapticsEnabledNotifier.value);
+
+  /// Updates whether tactile haptic feedback is active.
+  void setHapticsEnabled(bool enabled) {
+    hapticsEnabledNotifier.value = enabled;
+    feedbackService.hapticsEnabled = enabled;
   }
 
   /// Current immutable [RunState] snapshot.
@@ -370,6 +557,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Active wave director pacing spawns across Waves 1–15.
   StageDirector get stageDirector => _stageDirector;
 
+  /// Whether all enemies scheduled for the active wave have finished spawning.
+  bool get isWaveSpawningComplete => _stageDirector.isWaveSpawningComplete;
+
   /// Whether the commander can immediately trigger the next wave early.
   bool get canCallNextWaveEarly =>
       !_isDisposed &&
@@ -377,18 +567,52 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       !isSimulationPaused &&
       _stageDirector.canCallNextWaveEarly;
 
-  /// Immediately summons the next wave without waiting for active foes to fall.
+  /// Immediately summons the next wave without waiting for active foes to fall,
+  /// granting a risk-reward Vanguard Bounty (bonus Scrap, Ult CDR, streak refresh).
   bool callNextWaveEarly() {
     if (!canCallNextWaveEarly || !_stageDirector.callNextWaveEarly()) {
       return false;
     }
     final nextWave = _stageDirector.currentWaveNumber;
-    runStateNotifier.value = runState.advanceWave(nextWave);
+    final activeHostiles = _activeEnemies
+        .where((e) => !e.isSalvageDrone)
+        .length;
+    final stage = StageCatalog.stageFor(stageNumber);
+    final bountyScrap =
+        ((8 + activeHostiles * 2) *
+                stage.scrapMultiplier *
+                runModifiers.scrapEarnedMultiplier)
+            .round();
+
+    runStateNotifier.value = runState
+        .advanceWave(nextWave)
+        .grantBonusScrap(bountyScrap)
+        .reduceUltimateCooldowns(2.5)
+        .extendComboStreak();
     hiveScanNotifier.value = hiveEngine.onWaveStarted(
       nextWave,
       telemetryTracker,
     );
-    _setSynergyCallout('WAVE $nextWave INCOMING!');
+    _maybeSpawnSalvageDroneForWave(nextWave);
+    _setSynergyCallout('WAVE $nextWave • +$bountyScrap VANGUARD BOUNTY!');
+    if (floatingCalloutsEnabled.value && world.isLoaded) {
+      floatingCalloutPool.spawnCallout(
+        world,
+        text: '+$bountyScrap SCRAP!',
+        origin: Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY - 26.0),
+        color: const Color(0xFFFFD166),
+        fontSize: 13.0,
+        durationSeconds: 0.85,
+        popScale: 1.40,
+      );
+    }
+    triggerScreenFlash(
+      const Color(0xFF34D399),
+      intensity: 0.16,
+      durationSeconds: 0.20,
+    );
+    feedbackService.playSfx(GameSfxKind.waveIncoming);
+    feedbackService.playHaptic(GameHapticKind.light);
     return true;
   }
 
@@ -444,14 +668,19 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       return;
     }
     _isLoadedOnce = true;
-    for (final entry in initialLoadout.entries) {
-      equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
-    }
-    if (initialLoadout.isEmpty && runModifiers.hasTurretStartChip) {
-      equipTurret(1, runModifiers.starterTurretWeapon, level: 1);
-    }
-    if (initialLoadout.isNotEmpty) {
-      activateAllEligibleFusions();
+    _isBootstrappingLoadout = true;
+    try {
+      for (final entry in initialLoadout.entries) {
+        equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
+      }
+      if (initialLoadout.isEmpty && runModifiers.hasTurretStartChip) {
+        equipTurret(1, runModifiers.starterTurretWeapon, level: 1);
+      }
+      if (initialLoadout.isNotEmpty) {
+        activateAllEligibleFusions();
+      }
+    } finally {
+      _isBootstrappingLoadout = false;
     }
     if (initialDamageMutation != null) {
       hiveEngine.applyDamageMutation(initialDamageMutation!);
@@ -467,10 +696,16 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   }) {
     RangeError.checkValueInInterval(slotIndex, 0, 3, 'slotIndex');
     final definition = WeaponCatalog.definitionFor(weaponId);
+    final accent = colorForElement(definition.element);
     final existing = _equippedTurrets[slotIndex];
     if (existing != null) {
       existing.setWeapon(definition, level: level);
       loadoutRevision.value++;
+      if (!_isBootstrappingLoadout) {
+        spawnTurretSocketBurst(slotIndex, accent);
+        feedbackService.playSfx(GameSfxKind.turretUpgrade);
+        feedbackService.playHaptic(GameHapticKind.light);
+      }
       return existing;
     }
 
@@ -482,6 +717,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _equippedTurrets[slotIndex] = turret;
     world.add(turret);
     loadoutRevision.value++;
+    if (!_isBootstrappingLoadout) {
+      spawnTurretSocketBurst(slotIndex, accent);
+      feedbackService.playSfx(GameSfxKind.turretUpgrade);
+      feedbackService.playHaptic(GameHapticKind.light);
+    }
     return turret;
   }
 
@@ -493,6 +733,18 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
     turret.upgrade();
     loadoutRevision.value++;
+    if (!_isBootstrappingLoadout) {
+      spawnTurretSocketBurst(
+        slotIndex,
+        colorForElement(turret.definition.element),
+        isGold: turret.level >= 2,
+      );
+      feedbackService.playSfx(
+        GameSfxKind.turretUpgrade,
+        pitchScale: 0.95 + turret.level * 0.05,
+      );
+      feedbackService.playHaptic(GameHapticKind.light);
+    }
   }
 
   /// Removes any turret mounted in [slotIndex].
@@ -509,6 +761,26 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     final added = payloadDispatcher.activateFusion(a, b);
     if (added) {
       loadoutRevision.value++;
+      if (!_isBootstrappingLoadout) {
+        for (final entry in _equippedTurrets.entries) {
+          final id = entry.value.definition.id;
+          if (id == a || id == b) {
+            spawnTurretSocketBurst(
+              entry.key,
+              const Color(0xFFFFD166),
+              isGold: true,
+            );
+          }
+        }
+        triggerScreenFlash(
+          const Color(0xFFFFD166),
+          intensity: 0.22,
+          durationSeconds: 0.28,
+        );
+        triggerHitStop(0.025);
+        feedbackService.playSfx(GameSfxKind.fusionUnlock);
+        feedbackService.playHaptic(GameHapticKind.medium);
+      }
     }
     return added;
   }
@@ -646,36 +918,107 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         targetCurrentHp: enemy.currentHp,
         targetStatuses: enemy.statuses,
         elapsedTimeSeconds: _combatElapsedSeconds,
+        bonusCritChance: runState.comboStreak.critChanceBonus,
       );
       performanceMonitor.recordHit();
+
+      if (hit.isWeaknessHit && hit.isKill) {
+        _weaknessMarkedKillIds.add(enemy.enemyId);
+      }
 
       if (hit.finalDamage > 0) {
         telemetryTracker.recordDamage(hit.element, hit.finalDamage);
         if (!request.isReactionDamage) {
-          final impactColor = colorForElement(hit.element);
+          final impactColor = hit.isSuperCrit
+              ? const Color(0xFFFF5E84)
+              : (hit.isWeaknessHit
+                    ? const Color(0xFF34D399)
+                    : (hit.isResistedHit
+                          ? const Color(0xFF94A3B8)
+                          : colorForElement(hit.element)));
           particlePool.spawnBurst(
             world,
             origin: Vector2(hit.targetX, hit.targetY),
-            color: impactColor,
-            count: reducedVfxEnabled.value ? 1 : (hit.isCrit ? 4 : 2),
-            speed: hit.isCrit ? 120.0 : 80.0,
-            radius: hit.isCrit ? 2.6 : 1.9,
+            color: hit.isSuperCrit
+                ? const Color(0xFFFFD166)
+                : (hit.isCrit ? const Color(0xFFFFD166) : impactColor),
+            count: reducedVfxEnabled.value
+                ? 1
+                : (hit.isSuperCrit
+                      ? 8
+                      : (hit.isCrit ? 5 : (hit.isWeaknessHit ? 4 : 2))),
+            speed: hit.isSuperCrit
+                ? 160.0
+                : (hit.isCrit ? 132.0 : (hit.isWeaknessHit ? 105.0 : 80.0)),
+            radius: hit.isSuperCrit ? 3.3 : (hit.isCrit ? 2.8 : 1.9),
           );
-          if (enemy.stats.isBoss && hit.isCrit) {
-            triggerCameraShake(intensity: 2.8, durationSeconds: 0.10);
+          if (hit.isSuperCrit) {
+            triggerHitStop(0.022);
+            triggerCameraShake(intensity: 3.4, durationSeconds: 0.12);
+            feedbackService.playSfx(GameSfxKind.critHit, pitchScale: 1.24);
+            feedbackService.playHaptic(GameHapticKind.medium);
+          } else if (hit.isCrit) {
+            feedbackService.playSfx(GameSfxKind.critHit);
+            feedbackService.playHaptic(GameHapticKind.light);
+            if (enemy.stats.isBoss) {
+              triggerCameraShake(intensity: 3.0, durationSeconds: 0.11);
+            }
+          } else if (hit.isWeaknessHit) {
+            feedbackService.playSfx(GameSfxKind.weaknessHit);
+          } else if (hit.isResistedHit) {
+            feedbackService.playSfx(GameSfxKind.resistedHit, volume: 0.72);
+          } else {
+            feedbackService.playSfx(GameSfxKind.hitTick, volume: 0.65);
           }
-          if (floatingCalloutsEnabled.value &&
+
+          final shouldShowCallout =
+              floatingCalloutsEnabled.value &&
               hit.finalDamage >= 1.0 &&
-              (hit.isCrit || hit.isKill || enemy.stats.isBoss)) {
+              (hit.isSuperCrit ||
+                  hit.isCrit ||
+                  hit.isWeaknessHit ||
+                  hit.isKill ||
+                  enemy.stats.isBoss ||
+                  (hit.isResistedHit && hit.rawDamage >= 12.0));
+          if (shouldShowCallout) {
+            final suffix = hit.isSuperCrit
+                ? '★★'
+                : (hit.isCrit
+                      ? (hit.isWeaknessHit ? '▲!' : '!')
+                      : (hit.isWeaknessHit ? '▲' : ''));
+            final calloutColor = hit.isSuperCrit
+                ? const Color(0xFFFF8FAB)
+                : (hit.isCrit
+                      ? const Color(0xFFFFD166)
+                      : (hit.isWeaknessHit
+                            ? const Color(0xFF34D399)
+                            : (hit.isResistedHit
+                                  ? const Color(0xFF94A3B8)
+                                  : impactColor)));
+            final fontSize = hit.isSuperCrit
+                ? 15.0
+                : (hit.isCrit
+                      ? 13.5
+                      : (hit.isWeaknessHit
+                            ? 12.2
+                            : (hit.isResistedHit ? 9.2 : 10.8)));
+            final popScale = hit.isSuperCrit
+                ? 1.56
+                : (hit.isCrit
+                      ? 1.44
+                      : (hit.isWeaknessHit
+                            ? 1.34
+                            : (hit.isResistedHit ? 1.08 : 1.24)));
             floatingCalloutPool.spawnCallout(
               world,
-              text: '${hit.finalDamage.round()}${hit.isCrit ? '!' : ''}',
+              text: '${hit.finalDamage.round()}$suffix',
               origin: Vector2(
                 hit.targetX + (_vfxRandom.nextDouble() - 0.5) * 14.0,
                 hit.targetY - 12.0,
               ),
-              color: hit.isCrit ? const Color(0xFFFFD166) : impactColor,
-              fontSize: hit.isCrit ? 12.5 : 10.5,
+              color: calloutColor,
+              fontSize: fontSize,
+              popScale: popScale,
             );
           }
         }
@@ -716,7 +1059,11 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     required HitEvent hit,
   }) {
     _setSynergyCallout(reaction.spec.displayName);
-    triggerCameraShake(intensity: 3.5, durationSeconds: 0.14);
+    runStateNotifier.value = runState.extendComboStreak(1.5);
+    triggerCameraShake(intensity: 3.6, durationSeconds: 0.14);
+    triggerHitStop(0.020);
+    feedbackService.playSfx(GameSfxKind.elementReaction);
+    feedbackService.playHaptic(GameHapticKind.light);
 
     final origin = Vector2(reaction.x, reaction.y);
     final accent = colorForElement(reaction.spec.elementB);
@@ -726,8 +1073,9 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         text: reaction.spec.displayName.toUpperCase(),
         origin: Vector2(origin.x, origin.y - 18.0),
         color: accent,
-        fontSize: 11.5,
+        fontSize: 12.0,
         durationSeconds: 0.72,
+        popScale: 1.36,
       );
     }
     world.add(
@@ -744,15 +1092,21 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       world,
       origin: origin,
       color: accent,
-      count: reducedVfxEnabled.value ? 1 : 7,
-      speed: 140.0,
+      count: reducedVfxEnabled.value ? 1 : 8,
+      speed: 145.0,
     );
 
     if (reaction.spec.knockback > 0 && !primaryEnemy.isDead) {
       primaryEnemy.applyKnockback(reaction.spec.knockback);
     }
 
-    final radiusSq = reaction.spec.aoeRadius * reaction.spec.aoeRadius;
+    final spreadStatus =
+        runModifiers.hasReactionSpreadChip &&
+        (hit.isKill || primaryEnemy.isDead);
+    final spreadRadius = spreadStatus
+        ? math.max(reaction.spec.aoeRadius, 92.0)
+        : reaction.spec.aoeRadius;
+    final radiusSq = spreadRadius * spreadRadius;
     for (final other in List<EnemyComponent>.of(_activeEnemies)) {
       if (!other.isMounted || other.isDead) {
         continue;
@@ -764,6 +1118,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         other.applyPullTowards(origin, reaction.spec.pullStrength, 0.20);
       }
       if (other.enemyId != primaryEnemy.enemyId) {
+        if (spreadStatus) {
+          other.statuses.apply(
+            ActiveStatusEffect(
+              tag: defaultStatusTagFor(reaction.spec.elementB),
+              remainingSeconds: 3.0,
+              potency: 1.1,
+            ),
+          );
+        }
         other.applyHit(
           DamageRequest(
             targetEnemyId: other.enemyId,
@@ -789,6 +1152,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       command.payloadWeapon,
     );
     _setSynergyCallout('FUSION: ${directional.name}');
+    feedbackService.playSfx(GameSfxKind.fusionTrigger, volume: 0.78);
 
     final origin = Vector2(command.originX, command.originY);
     final partnerDef = WeaponCatalog.definitionFor(command.payloadWeapon);
@@ -1158,18 +1522,57 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     return enemy;
   }
 
+  /// Spawns a rare Golden Salvage Drone that weaves across the upper arena.
+  SalvageDroneComponent spawnSalvageDrone({double? x, double? y}) {
+    final fromLeft = _vfxRandom.nextBool();
+    final spawnX = (x ?? (fromLeft ? 54.0 : ArenaConstants.worldWidth - 54.0))
+        .clamp(40.0, ArenaConstants.worldWidth - 40.0);
+    final spawnY = (y ?? (142.0 + _vfxRandom.nextDouble() * 68.0)).clamp(
+      125.0,
+      235.0,
+    );
+    final droneHp = 65.0 + stageNumber * 12.0 + runState.currentWave * 5.0;
+    final drone = SalvageDroneComponent(
+      enemyId: 'salvage_${++_enemySequence}',
+      maxHp: droneHp,
+      startPosition: Vector2(spawnX, spawnY),
+    );
+    _activeEnemies.add(drone);
+    _invalidateTargetCache();
+    world.add(drone);
+    _setSynergyCallout('GOLDEN SALVAGE DRONE!');
+    feedbackService.playSfx(GameSfxKind.levelUp, pitchScale: 1.24);
+    feedbackService.playHaptic(GameHapticKind.light);
+    return drone;
+  }
+
+  void _maybeSpawnSalvageDroneForWave(int waveNumber) {
+    if (waveNumber < 2 || waveNumber > 14) {
+      return;
+    }
+    if (_activeEnemies.any((enemy) => enemy.isSalvageDrone)) {
+      return;
+    }
+    if (_vfxRandom.nextDouble() < 0.15) {
+      spawnSalvageDrone();
+    }
+  }
+
   void _invalidateTargetCache() {
     _targetCacheValid = false;
     _cachedTarget = null;
   }
 
-  /// Jams the highest-level equipped turret for [seconds] (EMP Disruptor).
+  /// Jams the highest-level equipped non-immune turret for [seconds] (EMP Disruptor).
   void jamHighestLevelTurret(double seconds) {
     if (_equippedTurrets.isEmpty || seconds <= 0) {
       return;
     }
     TurretComponent? target;
     for (final turret in _equippedTurrets.values) {
+      if (!turret.canBeJammed) {
+        continue;
+      }
       if (target == null || turret.level > target.level) {
         target = turret;
       }
@@ -1187,15 +1590,276 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (_isDisposed || !amount.isFinite || amount <= 0) {
       return;
     }
+    _applyDomeDamageInternal(amount, shakeIntensity: 4.0, shakeDuration: 0.16);
+  }
+
+  void _applyDomeDamageInternal(
+    double amount, {
+    required double shakeIntensity,
+    required double shakeDuration,
+    String? clearFocusEnemyId,
+    bool allowShieldGate = true,
+  }) {
     telemetryTracker.recordDomeDamage(amount);
-    runStateNotifier.value = runState.applyDomeDamage(amount);
-    if (!runState.godShieldEnabled) {
-      triggerCameraShake(intensity: 4.0, durationSeconds: 0.16);
+    final prevState = runState;
+    final prevHp = prevState.domeHp;
+    final prevShield = prevState.domeShield;
+    var workingState = prevState;
+    if (clearFocusEnemyId != null &&
+        workingState.forcedTargetEnemyId == clearFocusEnemyId) {
+      workingState = workingState.setForcedTarget(null);
     }
+    var nextState = workingState.applyDomeDamage(
+      amount,
+      allowShieldGate: allowShieldGate,
+      protectStreakOnHullHit: runModifiers.hasFortressBastion,
+    );
+
+    final absorbedByShieldGate =
+        allowShieldGate &&
+        prevState.isShieldGateActive &&
+        !prevState.godShieldEnabled &&
+        nextState.domeHp == prevHp &&
+        nextState.domeShield == prevShield;
+    if (absorbedByShieldGate) {
+      runStateNotifier.value = nextState;
+      if (world.isLoaded) {
+        world.add(
+          ShockwaveRingComponent(
+            center: Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY),
+            color: const Color(0xFF7DD3FC),
+            startRadius: 24.0,
+            endRadius: 95.0,
+            durationSeconds: 0.20,
+            strokeWidth: 2.6,
+          ),
+        );
+      }
+      feedbackService.playSfx(GameSfxKind.domeShieldHit, pitchScale: 1.32);
+      return;
+    }
+
+    final shieldShattered = prevShield > 0.0 && nextState.domeShield <= 0.0;
+    final hullDamaged = nextState.domeHp < prevHp;
+
+    // Dome Armor Lv.6: Emergency Aegis triggers once per run below 25% HP.
+    var emergencyAegisTriggered = false;
+    if (runModifiers.hasEmergencyAegis &&
+        !nextState.emergencyAegisUsed &&
+        nextState.status == RunStatus.active &&
+        nextState.domeMaxHp > 0 &&
+        (nextState.domeHp / nextState.domeMaxHp) <= 0.25) {
+      nextState = nextState.triggerEmergencyAegis();
+      emergencyAegisTriggered = true;
+    }
+
+    runStateNotifier.value = nextState;
+
+    if (shieldShattered && runModifiers.hasShieldNova) {
+      _triggerShieldNova();
+    }
+    if (hullDamaged &&
+        nextState.domeHp > 0 &&
+        runModifiers.hasReactiveBulkhead) {
+      _triggerReactiveBulkhead();
+    }
+    if (emergencyAegisTriggered) {
+      _triggerEmergencyAegisBurst();
+    }
+
+    _triggerDomeImpactFeedback(
+      hullDamaged: hullDamaged,
+      breached: nextState.status == RunStatus.defeat,
+      shakeIntensity: shakeIntensity,
+      shakeDuration: shakeDuration,
+    );
     if (world.isLoaded) {
       world.dome.triggerDamagePulse();
     }
     _emitRunOutcomeIfEnded();
+  }
+
+  void _triggerShieldNova() {
+    final origin = Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY);
+    if (world.isLoaded) {
+      world.add(
+        ShockwaveRingComponent(
+          center: origin,
+          color: const Color(0xFF38BDF8),
+          startRadius: 20.0,
+          endRadius: 160.0,
+          durationSeconds: 0.30,
+          strokeWidth: 3.4,
+        ),
+      );
+    }
+    const radiusSq = 160.0 * 160.0;
+    for (final enemy in List<EnemyComponent>.of(_activeEnemies)) {
+      if (!enemy.isMounted || enemy.isDead) {
+        continue;
+      }
+      if (enemy.position.distanceToSquared(origin) <= radiusSq) {
+        enemy.applyKnockback(28.0);
+        enemy.applyHit(
+          DamageRequest(
+            targetEnemyId: enemy.enemyId,
+            baseDamage: 18.0,
+            element: ElementType.electric,
+            appliedStatusTag: StatusTag.shocked,
+            statusDurationSeconds: 2.2,
+            targetX: enemy.position.x,
+            targetY: enemy.position.y,
+          ),
+        );
+      }
+    }
+    _setSynergyCallout('SHIELD NOVA!');
+  }
+
+  void _triggerReactiveBulkhead() {
+    final origin = Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY);
+    if (world.isLoaded) {
+      world.add(
+        ShockwaveRingComponent(
+          center: origin,
+          color: const Color(0xFFFFD166),
+          startRadius: 22.0,
+          endRadius: 180.0,
+          durationSeconds: 0.28,
+          strokeWidth: 3.2,
+        ),
+      );
+    }
+    const radiusSq = 180.0 * 180.0;
+    for (final enemy in List<EnemyComponent>.of(_activeEnemies)) {
+      if (!enemy.isMounted || enemy.isDead) {
+        continue;
+      }
+      if (enemy.position.distanceToSquared(origin) <= radiusSq) {
+        enemy.applyKnockback(36.0);
+      }
+    }
+    _setSynergyCallout('REACTIVE BULKHEAD!');
+  }
+
+  void _triggerEmergencyAegisBurst() {
+    final origin = Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY);
+    if (world.isLoaded) {
+      world.add(
+        ShockwaveRingComponent(
+          center: origin,
+          color: const Color(0xFFFFD166),
+          startRadius: 26.0,
+          endRadius: 240.0,
+          durationSeconds: 0.38,
+          strokeWidth: 4.0,
+        ),
+      );
+    }
+    const radiusSq = 240.0 * 240.0;
+    for (final enemy in List<EnemyComponent>.of(_activeEnemies)) {
+      if (!enemy.isMounted || enemy.isDead) {
+        continue;
+      }
+      if (enemy.position.distanceToSquared(origin) <= radiusSq) {
+        enemy.applyKnockback(44.0);
+      }
+    }
+    triggerScreenFlash(
+      const Color(0xFFFFD166),
+      intensity: 0.32,
+      durationSeconds: 0.32,
+    );
+    feedbackService.playSfx(GameSfxKind.orbitalUlt, pitchScale: 1.12);
+    feedbackService.playHaptic(GameHapticKind.heavy);
+    _setSynergyCallout('EMERGENCY AEGIS!');
+  }
+
+  void _fireShieldArcDischarge() {
+    final origin = Vector2(ArenaConstants.centerX, ArenaConstants.domeTopY);
+    final candidates =
+        _activeEnemies
+            .where((enemy) => enemy.isMounted && !enemy.isDead)
+            .toList()
+          ..sort(
+            (a, b) => a.position
+                .distanceToSquared(origin)
+                .compareTo(b.position.distanceToSquared(origin)),
+          );
+    if (candidates.isEmpty) {
+      return;
+    }
+    final targets = candidates.take(3).toList();
+    final chain = <Vector2>[origin];
+    for (final target in targets) {
+      chain.add(target.position.clone());
+      target.applyHit(
+        DamageRequest(
+          targetEnemyId: target.enemyId,
+          baseDamage: 24.0,
+          element: ElementType.electric,
+          appliedStatusTag: StatusTag.shocked,
+          statusDurationSeconds: 2.0,
+          targetX: target.position.x,
+          targetY: target.position.y,
+        ),
+      );
+    }
+    if (world.isLoaded) {
+      world.add(
+        BeamPolylineVfxComponent(
+          points: chain,
+          color: const Color(0xFF38BDF8),
+          durationSeconds: 0.24,
+          strokeWidth: 2.8,
+        ),
+      );
+    }
+    feedbackService.playSfx(GameSfxKind.elementReaction, pitchScale: 1.18);
+    _setSynergyCallout('ARC DISCHARGE!');
+  }
+
+  void _triggerDomeImpactFeedback({
+    required bool hullDamaged,
+    required bool breached,
+    required double shakeIntensity,
+    required double shakeDuration,
+  }) {
+    if (runState.godShieldEnabled) {
+      return;
+    }
+    triggerCameraShake(
+      intensity: breached
+          ? 8.5
+          : (hullDamaged ? shakeIntensity + 1.5 : shakeIntensity),
+      durationSeconds: breached ? 0.32 : shakeDuration,
+    );
+    if (breached) {
+      triggerHitStop(0.055, ignoreCooldown: true);
+      triggerScreenFlash(
+        const Color(0xFFFB7185),
+        intensity: 0.40,
+        durationSeconds: 0.36,
+      );
+      feedbackService.playSfx(GameSfxKind.domeBreach);
+      feedbackService.playHaptic(GameHapticKind.heavy);
+    } else if (hullDamaged) {
+      triggerScreenFlash(
+        const Color(0xFFFB7185),
+        intensity: 0.28,
+        durationSeconds: 0.26,
+      );
+      feedbackService.playSfx(GameSfxKind.domeHullHit);
+      feedbackService.playHaptic(GameHapticKind.medium);
+    } else {
+      triggerScreenFlash(
+        const Color(0xFF38BDF8),
+        intensity: 0.14,
+        durationSeconds: 0.16,
+      );
+      feedbackService.playSfx(GameSfxKind.domeShieldHit);
+      feedbackService.playHaptic(GameHapticKind.light);
+    }
   }
 
   /// Reveals any cloaked enemies within [radius] of [center].
@@ -1256,6 +1920,8 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   void setTargetPriority(TargetPriority priority) {
     _invalidateTargetCache();
     runStateNotifier.value = runState.setTargetPriority(priority);
+    feedbackService.playSfx(GameSfxKind.uiClick);
+    feedbackService.playHaptic(GameHapticKind.selection);
   }
 
   /// Cycles through [TargetPriority] modes in order.
@@ -1263,11 +1929,58 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     setTargetPriority(runState.targetPriority.next());
   }
 
+  /// Handles magnetic tap-to-focus on the arena background: snaps to the
+  /// nearest enemy within a generous `+26px` thumb forgiveness radius, or
+  /// clears Force Focus when tapping open space.
+  void handleArenaBackgroundTap(Vector2 worldPos) {
+    if (_isDisposed || isSimulationPaused) {
+      return;
+    }
+    const magneticPadding = 26.0;
+    EnemyComponent? nearest;
+    var bestDistSq = double.infinity;
+    for (final enemy in _activeEnemies) {
+      if (!enemy.isMounted || enemy.isDead) {
+        continue;
+      }
+      final maxRadius = enemy.stats.radius + magneticPadding;
+      final distSq = enemy.position.distanceToSquared(worldPos);
+      if (distSq <= maxRadius * maxRadius && distSq < bestDistSq) {
+        bestDistSq = distSq;
+        nearest = enemy;
+      }
+    }
+    if (nearest != null) {
+      toggleForceFocus(nearest.enemyId);
+      if (world.isLoaded) {
+        world.add(
+          ShockwaveRingComponent(
+            center: nearest.position.clone(),
+            color: nearest.isSalvageDrone
+                ? const Color(0xFFFFD166)
+                : const Color(0xFF38BDF8),
+            startRadius: nearest.stats.radius + 14.0,
+            endRadius: nearest.stats.radius + 2.0,
+            durationSeconds: 0.16,
+            strokeWidth: 2.0,
+          ),
+        );
+      }
+      return;
+    }
+    clearForceFocus();
+  }
+
   /// Locks Force Focus onto [enemyId], or unlocks if it was already locked.
   void toggleForceFocus(String enemyId) {
     _invalidateTargetCache();
     final nextId = runState.forcedTargetEnemyId == enemyId ? null : enemyId;
     runStateNotifier.value = runState.setForcedTarget(nextId);
+    feedbackService.playSfx(
+      GameSfxKind.focusLock,
+      pitchScale: nextId != null ? 1.05 : 0.85,
+    );
+    feedbackService.playHaptic(GameHapticKind.selection);
   }
 
   /// Clears any active Force Focus target lock.
@@ -1275,6 +1988,8 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (runState.forcedTargetEnemyId != null) {
       _invalidateTargetCache();
       runStateNotifier.value = runState.setForcedTarget(null);
+      feedbackService.playSfx(GameSfxKind.uiClick, pitchScale: 0.88);
+      feedbackService.playHaptic(GameHapticKind.selection);
     }
   }
 
@@ -1290,23 +2005,38 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (_isDisposed) {
       return;
     }
+    if (paused) {
+      _hitStopRemaining = 0.0;
+    }
     runStateNotifier.value = runState.setPaused(paused);
   }
 
   /// Toggles explicit pause state.
-  void togglePause() => setPaused(!runState.isPaused);
+  void togglePause() {
+    feedbackService.playSfx(GameSfxKind.uiClick);
+    feedbackService.playHaptic(GameHapticKind.selection);
+    setPaused(!runState.isPaused);
+  }
 
   /// Toggles simulation speed between `1.0x` and `2.0x`.
   void toggleGameSpeed() {
     runStateNotifier.value = runState.toggleGameSpeed();
+    feedbackService.playSfx(
+      GameSfxKind.uiClick,
+      pitchScale: runState.gameSpeedMultiplier > 1.5 ? 1.18 : 0.92,
+    );
+    feedbackService.playHaptic(GameHapticKind.selection);
   }
 
   /// Opens a 3-card level-up draft offer (consuming one level-up if ready).
   void openDraftOffer() {
+    _hitStopRemaining = 0.0;
     if (runState.canLevelUp) {
       runStateNotifier.value = runState.consumeLevelUp();
     }
     activeDraftOffer.value = draftEngine.generateOffer(_buildDraftContext());
+    feedbackService.playSfx(GameSfxKind.levelUp);
+    feedbackService.playHaptic(GameHapticKind.light);
   }
 
   /// Applies the draft card at [index] (`0..2`) and resumes combat.
@@ -1334,11 +2064,30 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         }
       case DraftCardKind.guardianAmmo:
         runStateNotifier.value = runState.applyGuardianAmmo(card.element);
+        if (world.isLoaded) {
+          final accent = colorForElement(card.element);
+          world.add(
+            ShockwaveRingComponent(
+              center: Vector2(
+                ArenaConstants.guardianX,
+                ArenaConstants.guardianY,
+              ),
+              color: accent,
+              startRadius: 12.0,
+              endRadius: 56.0,
+              durationSeconds: 0.26,
+              strokeWidth: 2.6,
+            ),
+          );
+        }
       case DraftCardKind.fusionCard:
         if (card.fusionPair != null) {
           activateFusion(card.fusionPair!.first, card.fusionPair!.second);
         }
     }
+
+    feedbackService.playSfx(GameSfxKind.cardPick);
+    feedbackService.playHaptic(GameHapticKind.selection);
 
     activeDraftOffer.value = null;
     if (autoOpenDraftOnLevelUp && runState.canLevelUp) {
@@ -1352,35 +2101,82 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         (!runState.infiniteRerolls && runState.rerollsRemaining <= 0)) {
       return false;
     }
-    runStateNotifier.value = runState.decrementReroll();
-    activeDraftOffer.value = draftEngine.generateOffer(_buildDraftContext());
+    var nextState = runState.decrementReroll();
+    if (runModifiers.hasRerollShieldRestore) {
+      nextState = nextState.restoreShield(15.0);
+    }
+    runStateNotifier.value = nextState;
+    activeDraftOffer.value = draftEngine.generateOffer(
+      _buildDraftContext(),
+      preferUpgradeOrFusion: runModifiers.hasSmartReroll,
+    );
+    feedbackService.playSfx(GameSfxKind.uiClick, pitchScale: 1.15);
+    feedbackService.playHaptic(GameHapticKind.selection);
     return true;
   }
 
-  /// Triggers Ult 1 (Overdrive Pulse: 2x fire rate for 5s).
+  /// Input buffer window (seconds) for Ultimate taps just before cooldown ends.
+  static const double ultimateInputBufferSeconds = 0.35;
+
+  /// Triggers Ult 1 (Overdrive Pulse: 2x fire rate for 5s), or queues it for
+  /// `0.35s` when tapped just before cooldown finishes.
   bool triggerOverdrivePulse() {
-    if (isSimulationPaused || !runState.overdriveUlt.isReady) {
+    if (isSimulationPaused) {
       return false;
     }
+    final ult = runState.overdriveUlt;
+    if (!ult.isReady) {
+      if (ult.remainingCooldownSeconds <= ultimateInputBufferSeconds) {
+        bufferedUltimateNotifier.value = UltimateId.overdrivePulse;
+        _ultBufferRemaining = ultimateInputBufferSeconds;
+        feedbackService.playSfx(GameSfxKind.uiClick, pitchScale: 1.18);
+        feedbackService.playHaptic(GameHapticKind.selection);
+      }
+      return false;
+    }
+    bufferedUltimateNotifier.value = null;
+    _ultBufferRemaining = 0.0;
     runStateNotifier.value = runState.triggerOverdriveUlt();
     world.add(
       ShockwaveRingComponent(
         center: Vector2(ArenaConstants.guardianX, ArenaConstants.guardianY),
         color: const Color(0xFF38BDF8),
         startRadius: 16.0,
-        endRadius: 96.0,
-        durationSeconds: 0.35,
+        endRadius: 108.0,
+        durationSeconds: 0.36,
+        strokeWidth: 3.4,
       ),
     );
+    triggerCameraShake(intensity: 4.2, durationSeconds: 0.20);
+    triggerScreenFlash(
+      const Color(0xFF38BDF8),
+      intensity: 0.26,
+      durationSeconds: 0.28,
+    );
+    feedbackService.playSfx(GameSfxKind.overdriveUlt);
+    feedbackService.playHaptic(GameHapticKind.medium);
     _setSynergyCallout('OVERDRIVE PULSE!');
     return true;
   }
 
-  /// Triggers Ult 2 (Orbital Shield Repair + EMP Sweep across arena).
+  /// Triggers Ult 2 (Orbital Shield Repair + EMP Sweep across arena), or queues
+  /// it for `0.35s` when tapped just before cooldown finishes.
   bool triggerOrbitalSweep() {
-    if (isSimulationPaused || !runState.orbitalUlt.isReady) {
+    if (isSimulationPaused) {
       return false;
     }
+    final ult = runState.orbitalUlt;
+    if (!ult.isReady) {
+      if (ult.remainingCooldownSeconds <= ultimateInputBufferSeconds) {
+        bufferedUltimateNotifier.value = UltimateId.orbitalRepair;
+        _ultBufferRemaining = ultimateInputBufferSeconds;
+        feedbackService.playSfx(GameSfxKind.uiClick, pitchScale: 1.18);
+        feedbackService.playHaptic(GameHapticKind.selection);
+      }
+      return false;
+    }
+    bufferedUltimateNotifier.value = null;
+    _ultBufferRemaining = 0.0;
     runStateNotifier.value = runState.triggerOrbitalUlt();
     world.add(
       ShockwaveRingComponent(
@@ -1389,9 +2185,18 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
         startRadius: 24.0,
         endRadius: 360.0,
         durationSeconds: 0.45,
-        strokeWidth: 4.0,
+        strokeWidth: 4.2,
       ),
     );
+    triggerHitStop(0.035, ignoreCooldown: true);
+    triggerCameraShake(intensity: 6.0, durationSeconds: 0.28);
+    triggerScreenFlash(
+      const Color(0xFF34D399),
+      intensity: 0.30,
+      durationSeconds: 0.32,
+    );
+    feedbackService.playSfx(GameSfxKind.orbitalUlt);
+    feedbackService.playHaptic(GameHapticKind.heavy);
 
     for (final enemy in List<EnemyComponent>.of(_activeEnemies)) {
       if (!enemy.isMounted || enemy.isDead) {
@@ -1437,8 +2242,66 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
   /// Ensures a removed enemy leaves zero stale tracking or cooldown entries.
   void unregisterEnemy(EnemyComponent enemy) {
     _activeEnemies.remove(enemy);
+    _weaknessMarkedKillIds.remove(enemy.enemyId);
     _invalidateTargetCache();
     reactionEngine.clearEnemy(enemy.enemyId);
+  }
+
+  void _grantSalvageDroneReward(SalvageDroneComponent drone) {
+    final stage = StageCatalog.stageFor(stageNumber);
+    final roll = _vfxRandom.nextInt(3);
+    var nextState = runState.recordEnemyKill(
+      enemyId: drone.enemyId,
+      xp: drone.stats.xpReward,
+      scrap: 0,
+    );
+    String rewardLabel;
+    if (roll == 0) {
+      final jackpot =
+          ((35 + _vfxRandom.nextInt(21)) *
+                  stage.scrapMultiplier *
+                  runModifiers.scrapEarnedMultiplier *
+                  nextState.comboStreak.scrapMultiplier)
+              .round();
+      nextState = nextState.grantBonusScrap(jackpot);
+      rewardLabel = '+$jackpot SCRAP JACKPOT!';
+    } else if (roll == 1) {
+      nextState = nextState.rechargeAllUltimates();
+      rewardLabel = 'ULT OVERCHARGE!';
+    } else {
+      nextState = nextState
+          .grantReroll(1)
+          .restoreShield(nextState.domeMaxShield);
+      rewardLabel = '+1 REROLL & SHIELD!';
+    }
+    runStateNotifier.value = nextState;
+
+    triggerHitStop(0.032, ignoreCooldown: true);
+    triggerCameraShake(intensity: 5.2, durationSeconds: 0.22);
+    triggerScreenFlash(
+      const Color(0xFFFFD166),
+      intensity: 0.24,
+      durationSeconds: 0.26,
+    );
+    feedbackService.playSfx(GameSfxKind.bossKill, pitchScale: 1.18);
+    feedbackService.playHaptic(GameHapticKind.medium);
+    _setSynergyCallout(rewardLabel);
+    if (floatingCalloutsEnabled.value) {
+      floatingCalloutPool.spawnCallout(
+        world,
+        text: rewardLabel,
+        origin: drone.position + Vector2(0, -14.0),
+        color: const Color(0xFFFFD166),
+        fontSize: 13.0,
+        popScale: 1.48,
+      );
+    }
+
+    if (autoOpenDraftOnLevelUp &&
+        nextState.canLevelUp &&
+        activeDraftOffer.value == null) {
+      openDraftOffer();
+    }
   }
 
   /// Handles an enemy killed by Guardian/turret damage.
@@ -1448,6 +2311,14 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     }
     _invalidateTargetCache();
     reactionEngine.clearEnemy(enemy.enemyId);
+    spawnEnemyDeathVfx(enemy);
+
+    if (enemy is SalvageDroneComponent) {
+      _weaknessMarkedKillIds.remove(enemy.enemyId);
+      _grantSalvageDroneReward(enemy);
+      return;
+    }
+
     telemetryTracker.recordKill(
       y: enemy.position.y,
       wasFocused: runState.forcedTargetEnemyId == enemy.enemyId,
@@ -1460,15 +2331,13 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     final scaledScrap =
         (enemy.stats.scrapReward *
                 stage.scrapMultiplier *
-                runModifiers.scrapEarnedMultiplier)
+                runModifiers.scrapEarnedMultiplier *
+                runState.comboStreak.scrapMultiplier)
             .round();
     final isMiniBoss = enemy.stats.archetype == EnemyArchetype.miniBoss;
     final isStageBoss = enemy.stats.archetype == EnemyArchetype.stageBoss;
-    if (isMiniBoss || isStageBoss) {
-      triggerCameraShake(intensity: 6.5, durationSeconds: 0.24);
-    }
     final blueprints = isStageBoss ? 2 : (isMiniBoss ? 1 : 0);
-    final nextState = runState.recordEnemyKill(
+    var nextState = runState.recordEnemyKill(
       enemyId: enemy.enemyId,
       xp: enemy.stats.xpReward,
       scrap: scaledScrap,
@@ -1477,6 +2346,33 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       isStageBoss: isStageBoss,
       healOnBossKill: runModifiers.hasBossKillHealChip,
     );
+    if (_weaknessMarkedKillIds.remove(enemy.enemyId) &&
+        runModifiers.hasWeaknessUltCdrChip) {
+      nextState = nextState.reduceUltimateCooldowns(0.4);
+    }
+
+    if (isMiniBoss || isStageBoss) {
+      triggerHitStop(isStageBoss ? 0.070 : 0.045, ignoreCooldown: true);
+      triggerCameraShake(
+        intensity: isStageBoss ? 9.5 : 7.0,
+        durationSeconds: isStageBoss ? 0.36 : 0.26,
+      );
+      triggerScreenFlash(
+        isStageBoss ? const Color(0xFF34D399) : const Color(0xFFFFD166),
+        intensity: isStageBoss ? 0.32 : 0.24,
+        durationSeconds: 0.30,
+      );
+      feedbackService.playSfx(GameSfxKind.bossKill);
+      feedbackService.playHaptic(GameHapticKind.heavy);
+    } else {
+      final streak = nextState.comboStreak;
+      feedbackService.playSfx(
+        GameSfxKind.enemyKill,
+        pitchScale:
+            0.94 + math.min(0.32, streak.tier * 0.07 + streak.count * 0.004),
+      );
+    }
+
     runStateNotifier.value = nextState;
 
     if (autoOpenDraftOnLevelUp &&
@@ -1491,24 +2387,19 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (_isDisposed || !_activeEnemies.remove(enemy)) {
       return;
     }
+    _weaknessMarkedKillIds.remove(enemy.enemyId);
     _invalidateTargetCache();
     reactionEngine.clearEnemy(enemy.enemyId);
-    final domeDmg = enemy.scaledDomeDamage;
-    telemetryTracker.recordDomeDamage(domeDmg);
-    var nextState = runState;
-    if (nextState.forcedTargetEnemyId == enemy.enemyId) {
-      nextState = nextState.setForcedTarget(null);
+    if (enemy.isSalvageDrone) {
+      return;
     }
-    nextState = nextState.applyDomeDamage(domeDmg);
-    runStateNotifier.value = nextState;
-
-    if (!runState.godShieldEnabled) {
-      triggerCameraShake(intensity: 4.5, durationSeconds: 0.18);
-    }
-    if (world.isLoaded) {
-      world.dome.triggerDamagePulse();
-    }
-    _emitRunOutcomeIfEnded();
+    _applyDomeDamageInternal(
+      enemy.scaledDomeDamage,
+      shakeIntensity: 4.5,
+      shakeDuration: 0.18,
+      clearFocusEnemyId: enemy.enemyId,
+      allowShieldGate: !enemy.stats.isBoss,
+    );
   }
 
   void _emitRunOutcomeIfEnded() {
@@ -1518,6 +2409,15 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       return;
     }
     _runOutcomeEmitted = true;
+    if (runState.status == RunStatus.victory) {
+      triggerScreenFlash(
+        const Color(0xFF34D399),
+        intensity: 0.30,
+        durationSeconds: 0.38,
+      );
+      feedbackService.playSfx(GameSfxKind.victory);
+      feedbackService.playHaptic(GameHapticKind.heavy);
+    }
     final outcome = ProgressionEconomy.buildRunOutcome(
       stageNumber: stageNumber,
       isVictory: runState.status == RunStatus.victory,
@@ -1554,6 +2454,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       enemy.removeFromParent();
     }
     _activeEnemies.clear();
+    _weaknessMarkedKillIds.clear();
     _invalidateTargetCache();
 
     for (final child in world.children.toList()) {
@@ -1571,6 +2472,7 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     if (world.isLoaded) {
       world.guardian.reset();
       world.dome.reset();
+      world.screenFlash.reset();
     }
 
     _enemySequence = 0;
@@ -1579,6 +2481,10 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _calloutClearTimer = 0.0;
     _shakeTimeRemaining = 0.0;
     _shakeIntensity = 0.0;
+    _hitStopRemaining = 0.0;
+    _hitStopCooldown = 0.0;
+    _ultBufferRemaining = 0.0;
+    bufferedUltimateNotifier.value = null;
     _vfxRandom = math.Random((_randomSeed ?? 0) + 97);
     camera.viewfinder.position = Vector2.zero();
     _runOutcomeEmitted = false;
@@ -1600,14 +2506,19 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     for (final slot in _equippedTurrets.keys.toList()) {
       removeTurret(slot);
     }
-    for (final entry in initialLoadout.entries) {
-      equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
-    }
-    if (initialLoadout.isEmpty && runModifiers.hasTurretStartChip) {
-      equipTurret(1, runModifiers.starterTurretWeapon, level: 1);
-    }
-    if (initialLoadout.isNotEmpty) {
-      activateAllEligibleFusions();
+    _isBootstrappingLoadout = true;
+    try {
+      for (final entry in initialLoadout.entries) {
+        equipTurret(entry.key, entry.value.weaponId, level: entry.value.level);
+      }
+      if (initialLoadout.isEmpty && runModifiers.hasTurretStartChip) {
+        equipTurret(1, runModifiers.starterTurretWeapon, level: 1);
+      }
+      if (initialLoadout.isNotEmpty) {
+        activateAllEligibleFusions();
+      }
+    } finally {
+      _isBootstrappingLoadout = false;
     }
 
     _stageDirector = StageDirector(
@@ -1654,6 +2565,13 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
 
     _invalidateTargetCache();
 
+    if (_hitStopCooldown > 0) {
+      _hitStopCooldown = math.max(0.0, _hitStopCooldown - dt);
+    }
+    if (world.isLoaded) {
+      world.screenFlash.tickRaw(dt);
+    }
+
     if (_shakeTimeRemaining > 0) {
       _shakeTimeRemaining = math.max(0.0, _shakeTimeRemaining - dt);
       if (_shakeTimeRemaining <= 0) {
@@ -1666,7 +2584,20 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       }
     }
 
-    final scaledDt = dt * runState.gameSpeedMultiplier;
+    // Brief micro hit-stop freezes world motion while shake/flash still feel alive.
+    var simDt = dt;
+    if (_hitStopRemaining > 0) {
+      if (dt <= _hitStopRemaining) {
+        _hitStopRemaining = math.max(0.0, _hitStopRemaining - dt);
+        _combatElapsedSeconds += dt * runState.gameSpeedMultiplier;
+        super.update(0.0);
+        return;
+      }
+      simDt = dt - _hitStopRemaining;
+      _hitStopRemaining = 0.0;
+    }
+
+    final scaledDt = simDt * runState.gameSpeedMultiplier;
     super.update(scaledDt);
 
     // Re-check paused/terminal state after component ticks so a Wave-15 defeat
@@ -1684,16 +2615,30 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
       }
     }
 
-    _combatElapsedSeconds += scaledDt;
+    _combatElapsedSeconds += dt * runState.gameSpeedMultiplier;
+    final prevShield = runState.domeShield;
     var nextState = runState
         .tickShieldRegen(scaledDt)
-        .tickUltimates(scaledDt * runModifiers.ultimateChargeRateMultiplier);
+        .tickUltimates(
+          scaledDt *
+              runModifiers.ultimateChargeRateMultiplier *
+              runState.comboStreak.ultimateChargeMultiplier,
+        )
+        .tickComboStreak(scaledDt);
+
+    final shieldJustRefilled =
+        runModifiers.hasShieldArcDischarge &&
+        prevShield < nextState.domeMaxShield &&
+        nextState.domeShield >= nextState.domeMaxShield;
 
     if (autoStartWaves) {
       final previousWave = nextState.currentWave;
+      final combatEnemyCount = _activeEnemies
+          .where((enemy) => !enemy.isSalvageDrone)
+          .length;
       final spawns = _stageDirector.update(
         scaledDt,
-        activeEnemyCount: _activeEnemies.length,
+        activeEnemyCount: combatEnemyCount,
       );
       for (final instruction in spawns) {
         if (_activeEnemies.length >= maxActiveEnemies) {
@@ -1716,13 +2661,39 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
           nextState.currentWave,
           telemetryTracker,
         );
+        _maybeSpawnSalvageDroneForWave(nextState.currentWave);
       }
-      if (_stageDirector.isStageCompleted && _activeEnemies.isEmpty) {
+      if (_stageDirector.isStageCompleted &&
+          !_activeEnemies.any((enemy) => !enemy.isSalvageDrone)) {
+        for (final drone in List<EnemyComponent>.of(_activeEnemies)) {
+          drone.removeFromParent();
+        }
+        _activeEnemies.clear();
         nextState = nextState.markVictory();
       }
     }
 
     runStateNotifier.value = nextState;
+
+    if (shieldJustRefilled && nextState.status == RunStatus.active) {
+      _fireShieldArcDischarge();
+    }
+
+    // Consume buffered Ultimate tap as soon as cooldown finishes.
+    final buffered = bufferedUltimateNotifier.value;
+    if (buffered != null) {
+      _ultBufferRemaining = math.max(0.0, _ultBufferRemaining - scaledDt);
+      if (buffered == UltimateId.overdrivePulse &&
+          runState.overdriveUlt.isReady) {
+        triggerOverdrivePulse();
+      } else if (buffered == UltimateId.orbitalRepair &&
+          runState.orbitalUlt.isReady) {
+        triggerOrbitalSweep();
+      } else if (_ultBufferRemaining <= 0.0) {
+        bufferedUltimateNotifier.value = null;
+      }
+    }
+
     _emitRunOutcomeIfEnded();
 
     if (performanceMonitor.isEnabled) {
@@ -1748,22 +2719,27 @@ class AegisHiveGame extends FlameGame<AegisHiveWorld> {
     _isDisposed = true;
     super.onRemove();
     _activeEnemies.clear();
+    _weaknessMarkedKillIds.clear();
     _invalidateTargetCache();
     _equippedTurrets.clear();
     projectilePool.clear();
     particlePool.clear();
     floatingCalloutPool.clear();
+    feedbackService.dispose();
     performanceMonitor.dispose();
     showDevPerfOverlay.dispose();
     swarmConfigNotifier.dispose();
     floatingCalloutsEnabled.dispose();
     reducedVfxEnabled.dispose();
+    soundEnabledNotifier.dispose();
+    hapticsEnabledNotifier.dispose();
     latestRunOutcome.dispose();
     activeDraftOffer.dispose();
     hiveScanNotifier.dispose();
     latestSynergyCallout.dispose();
     loadoutRevision.dispose();
     godShieldNotifier.dispose();
+    bufferedUltimateNotifier.dispose();
     runStateNotifier.dispose();
   }
 }

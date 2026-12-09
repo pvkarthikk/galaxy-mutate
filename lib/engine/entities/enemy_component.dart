@@ -73,6 +73,9 @@ class EnemyComponent extends PositionComponent
   double _baseX;
   double _ageSeconds = 0.0;
   double _hitFlashTimer = 0.0;
+  double _squashTimer = 0.0;
+  double _squashTargetX = 1.0;
+  double _squashTargetY = 1.0;
   double _behaviorTimer = 0.0;
   double _nextEmpTriggerSeconds = 0.8;
   double _nextAcidShotSeconds = 0.5;
@@ -85,6 +88,30 @@ class EnemyComponent extends PositionComponent
 
   /// Whether this enemy is currently hidden in stealth.
   bool get isCloaked => !isTargetable;
+
+  /// Whether this entity is a rare Golden Salvage Drone bonus target.
+  bool get isSalvageDrone => false;
+
+  /// Current horizontal squash-and-stretch multiplier (`1.0` at rest).
+  double get currentScaleX {
+    final t = (_squashTimer / 0.14).clamp(0.0, 1.0);
+    return 1.0 + (_squashTargetX - 1.0) * t;
+  }
+
+  /// Current vertical squash-and-stretch multiplier (`1.0` at rest).
+  double get currentScaleY {
+    final t = (_squashTimer / 0.14).clamp(0.0, 1.0);
+    return 1.0 + (_squashTargetY - 1.0) * t;
+  }
+
+  /// Primary neon hull accent color for death bursts and impact particles.
+  Color get archetypeAccentColor => _strokeColorFor(stats.archetype);
+
+  void _triggerSquash({required double scaleX, required double scaleY}) {
+    _squashTargetX = scaleX;
+    _squashTargetY = scaleY;
+    _squashTimer = 0.14;
+  }
 
   final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
   final Paint _strokePaint = Paint()
@@ -165,6 +192,7 @@ class EnemyComponent extends PositionComponent
 
     currentHp = math.max(0.0, currentHp - amount);
     _hitFlashTimer = 0.10;
+    _triggerSquash(scaleX: 1.18, scaleY: 0.85);
 
     if (currentHp <= 0) {
       _hasTerminated = true;
@@ -186,6 +214,7 @@ class EnemyComponent extends PositionComponent
     }
     final scaled = deltaY * game.hiveEngine.knockbackMultiplier;
     position.y = math.max(ArenaConstants.spawnY, position.y - scaled);
+    _triggerSquash(scaleX: 0.86, scaleY: 1.20);
   }
 
   /// Pulls this enemy smoothly toward [center] (used by Gravity Vortex).
@@ -231,6 +260,9 @@ class EnemyComponent extends PositionComponent
     if (_hitFlashTimer > 0) {
       _hitFlashTimer = math.max(0.0, _hitFlashTimer - dt);
     }
+    if (_squashTimer > 0) {
+      _squashTimer = math.max(0.0, _squashTimer - dt);
+    }
 
     final burnDamage = statuses.tick(dt);
     if (burnDamage > 0) {
@@ -250,6 +282,7 @@ class EnemyComponent extends PositionComponent
             _behaviorTimer = 0.0;
             final fromPos = position.clone();
             position.y = math.max(position.y, 332.0);
+            _triggerSquash(scaleX: 0.78, scaleY: 1.28);
             game.world.add(
               ShockwaveRingComponent(
                 center: fromPos,
@@ -276,7 +309,7 @@ class EnemyComponent extends PositionComponent
           if (_behaviorTimer >= _nextEmpTriggerSeconds) {
             _behaviorTimer = 0.0;
             _nextEmpTriggerSeconds = 5.0;
-            game.jamHighestLevelTurret(4.0);
+            game.jamHighestLevelTurret(2.6);
             game.world.add(
               ShockwaveRingComponent(
                 center: position.clone(),
@@ -342,7 +375,8 @@ class EnemyComponent extends PositionComponent
       _bankAngle += (0.0 - _bankAngle) * math.min(1.0, dt * 8.0);
     }
 
-    if (ArenaConstants.hasReachedDome(position.x, position.y, stats.radius)) {
+    if (!isSalvageDrone &&
+        ArenaConstants.hasReachedDome(position.x, position.y, stats.radius)) {
       _hasTerminated = true;
       statuses.clear();
       game.onEnemyReachedDome(this);
@@ -367,12 +401,13 @@ class EnemyComponent extends PositionComponent
     final r = stats.radius;
     final stealthFactor = isCloaked ? 0.35 : 1.0;
     final flashRatio = (_hitFlashTimer / 0.10).clamp(0.0, 1.0);
-    final hitScale = 1.0 + 0.10 * flashRatio;
+
+    _drawBehavioralTelegraph(canvas, center, r);
 
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.rotate(_bankAngle);
-    canvas.scale(hitScale, hitScale);
+    canvas.scale(currentScaleX, currentScaleY);
 
     _fillPaint.color = _fillColorFor(stats.archetype)
         .withValues(alpha: stealthFactor);
@@ -400,6 +435,66 @@ class EnemyComponent extends PositionComponent
 
     if (game.runState.forcedTargetEnemyId == enemyId) {
       _drawFocusRing(canvas, center, r + 6.0);
+    }
+  }
+
+  void _drawBehavioralTelegraph(Canvas canvas, Offset center, double r) {
+    switch (behavioralMutation) {
+      case BehavioralMutationId.voidBlinkers:
+        if (!_hasBlinked && position.y >= 16.0 && _behaviorTimer > 0.08) {
+          final charge = (_behaviorTimer / 0.65).clamp(0.0, 1.0);
+          final dy = math.max(0.0, 332.0 - position.y);
+          _mutationOverlayPaint
+            ..color = const Color(0xFFD946EF)
+                .withValues(alpha: 0.25 + 0.65 * charge)
+            ..strokeWidth = 1.4 + charge * 1.4;
+          canvas.drawLine(
+            Offset(center.dx, center.dy + r),
+            Offset(center.dx, center.dy + dy),
+            _mutationOverlayPaint,
+          );
+          canvas.drawCircle(
+            Offset(center.dx, center.dy + dy),
+            6.0 + 5.0 * (1.0 - charge),
+            _mutationOverlayPaint,
+          );
+        }
+      case BehavioralMutationId.empDisruptors:
+        final timeLeft = _nextEmpTriggerSeconds - _behaviorTimer;
+        if (position.y >= 110.0 && timeLeft <= 0.55 && timeLeft >= 0.0) {
+          final charge = (1.0 - timeLeft / 0.55).clamp(0.0, 1.0);
+          _mutationOverlayPaint
+            ..color = const Color(0xFF38BDF8)
+                .withValues(alpha: 0.30 + 0.65 * charge)
+            ..strokeWidth = 1.8 + charge * 1.6;
+          canvas.drawCircle(
+            center,
+            r + 4.0 + charge * 10.0,
+            _mutationOverlayPaint,
+          );
+        }
+      case BehavioralMutationId.acidSpitters:
+        if (position.y >= 505.0) {
+          final charge = (_behaviorTimer / _nextAcidShotSeconds).clamp(
+            0.0,
+            1.0,
+          );
+          final targetLocal = Offset(
+            center.dx + (ArenaConstants.centerX - position.x),
+            center.dy + (ArenaConstants.domeTopY - position.y),
+          );
+          _mutationOverlayPaint
+            ..color = const Color(0xFF84CC16)
+                .withValues(alpha: 0.20 + 0.65 * charge)
+            ..strokeWidth = 1.0 + charge * 1.8;
+          canvas.drawLine(
+            Offset(center.dx, center.dy + r * 0.8),
+            targetLocal,
+            _mutationOverlayPaint,
+          );
+        }
+      case BehavioralMutationId.cloakedStalkers || null:
+        break;
     }
   }
 

@@ -47,6 +47,7 @@ class DamageResolver {
     required double targetCurrentHp,
     required EnemyStatusContainer targetStatuses,
     required double elapsedTimeSeconds,
+    double bonusCritChance = 0.0,
   }) {
     final rawDamage = request.baseDamage.isFinite && request.baseDamage > 0
         ? request.baseDamage
@@ -57,10 +58,13 @@ class DamageResolver {
     final markedBonus = targetStatuses.hasTag(StatusTag.marked)
         ? markedCritBonus
         : 0.0;
-    final effectiveCritChance = (request.critChance + markedBonus).clamp(
-      0.0,
-      1.0,
-    );
+    final rawCritChance =
+        request.critChance +
+        markedBonus +
+        (bonusCritChance.isFinite && bonusCritChance > 0
+            ? bonusCritChance
+            : 0.0);
+    final effectiveCritChance = rawCritChance.clamp(0.0, 1.0);
     final isCrit =
         damage > 0 &&
         effectiveCritChance > 0 &&
@@ -75,18 +79,37 @@ class DamageResolver {
     if (targetStatuses.hasTag(StatusTag.fractured)) {
       damage *= fracturedDamageMultiplier;
     }
+    var isWeaknessHit = false;
+    var isResistedHit = false;
     if (hiveEngine != null) {
       final preMutationDamage = damage;
-      damage *= hiveEngine!.damageMultiplierFor(request.element);
+      final hiveMult = hiveEngine!.damageMultiplierFor(request.element);
+      damage *= hiveMult;
       if (counterWeaknessBonusMultiplier > 1.0 &&
           hiveEngine!.isWeaknessElement(request.element)) {
         damage *= counterWeaknessBonusMultiplier;
+      }
+      if (preMutationDamage > 0) {
+        if (damage > preMutationDamage + 1e-6 &&
+            hiveEngine!.isWeaknessElement(request.element)) {
+          isWeaknessHit = true;
+        } else if (damage < preMutationDamage - 1e-6) {
+          isResistedHit = true;
+        }
       }
       hiveEngine!.recordDamageOutcome(
         element: request.element,
         preMutationDamage: preMutationDamage,
         postMutationDamage: damage,
       );
+    }
+
+    final isSuperCrit =
+        isCrit &&
+        !request.isReactionDamage &&
+        (rawCritChance > 1.0 || isWeaknessHit);
+    if (isSuperCrit) {
+      damage *= 1.30;
     }
 
     var triggeredReactions = const <ElementReactionTrigger>[];
@@ -136,6 +159,9 @@ class DamageResolver {
       recursionDepth: request.recursionDepth,
       targetX: request.targetX,
       targetY: request.targetY,
+      isWeaknessHit: isWeaknessHit,
+      isResistedHit: isResistedHit,
+      isSuperCrit: isSuperCrit,
       triggeredReactions: triggeredReactions,
     );
   }

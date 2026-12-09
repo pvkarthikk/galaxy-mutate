@@ -19,6 +19,25 @@ enum ChipId {
   counterProtocol,
 }
 
+/// Mechanics-altering milestone perk unlocked at a specific upgrade level.
+class UpgradeMilestoneSpec {
+  /// Creates an [UpgradeMilestoneSpec].
+  const UpgradeMilestoneSpec({
+    required this.requiredLevel,
+    required this.name,
+    required this.effectSummary,
+  });
+
+  /// Upgrade level at which this perk activates.
+  final int requiredLevel;
+
+  /// Short perk title (e.g. `Twin-Link Salvo`).
+  final String name;
+
+  /// Concise description of the gameplay mechanic unlocked.
+  final String effectSummary;
+}
+
 /// Static specification and cost curve for one permanent Scrap upgrade.
 class PermanentUpgradeSpec {
   /// Creates a [PermanentUpgradeSpec].
@@ -30,6 +49,7 @@ class PermanentUpgradeSpec {
     required this.baseCost,
     required this.costStep,
     required this.bonusPerLevel,
+    this.milestones = const <UpgradeMilestoneSpec>[],
   });
 
   /// Upgrade identifier.
@@ -53,6 +73,9 @@ class PermanentUpgradeSpec {
   /// Additive stat increase granted per upgrade level.
   final double bonusPerLevel;
 
+  /// Mechanics-altering milestone perks unlocked at key rank thresholds.
+  final List<UpgradeMilestoneSpec> milestones;
+
   /// Returns Scrap required to upgrade from [currentLevel] to `currentLevel + 1`,
   /// or `null` if already at [maxLevel].
   int? costForNextLevel(int currentLevel) {
@@ -60,6 +83,26 @@ class PermanentUpgradeSpec {
       return null;
     }
     return baseCost + currentLevel * costStep;
+  }
+
+  /// Returns the milestone unlocked exactly at [level], or `null`.
+  UpgradeMilestoneSpec? milestoneAtLevel(int level) {
+    for (final m in milestones) {
+      if (m.requiredLevel == level) {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  /// Returns the next locked milestone above [currentLevel], or `null`.
+  UpgradeMilestoneSpec? nextMilestoneAfter(int currentLevel) {
+    for (final m in milestones) {
+      if (m.requiredLevel > currentLevel) {
+        return m;
+      }
+    }
+    return null;
   }
 }
 
@@ -107,7 +150,7 @@ abstract final class MetaProgressionCatalog {
     WeaponId.gravityVortex,
   };
 
-  /// All permanent Scrap upgrade specs.
+  /// All permanent Scrap upgrade specs with mechanics-altering milestones.
   static const List<PermanentUpgradeSpec> allUpgrades = <PermanentUpgradeSpec>[
     PermanentUpgradeSpec(
       id: PermanentUpgradeId.domeMaxHp,
@@ -117,6 +160,26 @@ abstract final class MetaProgressionCatalog {
       baseCost: 60,
       costStep: 45,
       bonusPerLevel: 25.0,
+      milestones: <UpgradeMilestoneSpec>[
+        UpgradeMilestoneSpec(
+          requiredLevel: 3,
+          name: 'Reactive Bulkhead',
+          effectSummary:
+              'Hull hits fire a knockback shockwave pushing close foes back.',
+        ),
+        UpgradeMilestoneSpec(
+          requiredLevel: 6,
+          name: 'Emergency Aegis',
+          effectSummary:
+              'Once per run at <=25% HP, restores full Shield & blasts foes.',
+        ),
+        UpgradeMilestoneSpec(
+          requiredLevel: 10,
+          name: 'Fortress Bastion',
+          effectSummary:
+              'Hull damage no longer drops your Kill-Streak Overclock tier.',
+        ),
+      ],
     ),
     PermanentUpgradeSpec(
       id: PermanentUpgradeId.shieldRegen,
@@ -126,6 +189,24 @@ abstract final class MetaProgressionCatalog {
       baseCost: 65,
       costStep: 50,
       bonusPerLevel: 2.0,
+      milestones: <UpgradeMilestoneSpec>[
+        UpgradeMilestoneSpec(
+          requiredLevel: 3,
+          name: 'Shield Nova',
+          effectSummary:
+              'Shield break unleashes an EMP ring that shocks & pushes foes.',
+        ),
+        UpgradeMilestoneSpec(
+          requiredLevel: 6,
+          name: 'Full-Charge Overclock',
+          effectSummary: '+20% Guardian fire rate while Shield is at 100%.',
+        ),
+        UpgradeMilestoneSpec(
+          requiredLevel: 10,
+          name: 'Arc Discharge',
+          effectSummary: 'Recharging to full Shield zaps 3 nearest enemies with lightning.',
+        ),
+      ],
     ),
     PermanentUpgradeSpec(
       id: PermanentUpgradeId.guardianDamage,
@@ -135,6 +216,24 @@ abstract final class MetaProgressionCatalog {
       baseCost: 70,
       costStep: 55,
       bonusPerLevel: 0.12,
+      milestones: <UpgradeMilestoneSpec>[
+        UpgradeMilestoneSpec(
+          requiredLevel: 3,
+          name: 'Twin-Link Salvo',
+          effectSummary: 'Every 5th Guardian shot fires twin parallel lances.',
+        ),
+        UpgradeMilestoneSpec(
+          requiredLevel: 6,
+          name: 'Catalyst Core',
+          effectSummary:
+              'Guardian shots always apply elemental status & +8% Crit.',
+        ),
+        UpgradeMilestoneSpec(
+          requiredLevel: 10,
+          name: 'Apex Execute',
+          effectSummary: 'Executes non-boss enemies below 15% HP in a burst.',
+        ),
+      ],
     ),
     PermanentUpgradeSpec(
       id: PermanentUpgradeId.startingRerolls,
@@ -144,6 +243,19 @@ abstract final class MetaProgressionCatalog {
       baseCost: 80,
       costStep: 80,
       bonusPerLevel: 1.0,
+      milestones: <UpgradeMilestoneSpec>[
+        UpgradeMilestoneSpec(
+          requiredLevel: 2,
+          name: 'Smart Reroll',
+          effectSummary: 'Rerolling guarantees a Gold Fusion or Turret Upgrade if eligible.',
+        ),
+        UpgradeMilestoneSpec(
+          requiredLevel: 4,
+          name: 'Tactical Shielding',
+          effectSummary:
+              'Each draft reroll immediately restores +15 Fortress Shield.',
+        ),
+      ],
     ),
   ];
 
@@ -166,15 +278,16 @@ abstract final class MetaProgressionCatalog {
     ChipSpec(
       id: ChipId.reactionAmplifier,
       displayName: 'Catalyst Matrix',
-      shortTag: '+15% REACTION',
-      description: '+15% bonus damage on all Element Reactions.',
+      shortTag: 'REACTION +SPREAD',
+      description:
+          '+15% Element Reaction damage & reaction kills spread status tags.',
       scrapCost: 150,
     ),
     ChipSpec(
       id: ChipId.scrapMagnet,
       displayName: 'Salvage Drone',
       shortTag: '+25% SCRAP',
-      description: 'Gain +25% Scrap from defeated enemies.',
+      description: 'Gain +25% Scrap from defeated enemies & Vanguard bounties.',
       scrapCost: 130,
     ),
     ChipSpec(
@@ -187,8 +300,8 @@ abstract final class MetaProgressionCatalog {
     ChipSpec(
       id: ChipId.counterProtocol,
       displayName: 'Adaptive Core',
-      shortTag: '+15% WEAKNESS',
-      description: '+15% bonus damage when hitting an active Hive weakness.',
+      shortTag: 'WEAKNESS +CDR',
+      description: '+15% Hive weakness damage & weakness kills shave 0.4s off Ultimates.',
       scrapCost: 180,
     ),
   ];
@@ -235,6 +348,19 @@ class RunModifiers {
     required this.counterWeaknessBonusMultiplier,
     required this.unlockedWeapons,
     this.starterTurretWeapon = WeaponId.aeroShotgun,
+    this.hasReactiveBulkhead = false,
+    this.hasEmergencyAegis = false,
+    this.hasFortressBastion = false,
+    this.hasShieldNova = false,
+    this.hasFullShieldOverclock = false,
+    this.hasShieldArcDischarge = false,
+    this.hasGuardianTwinSalvo = false,
+    this.hasGuardianCatalyst = false,
+    this.hasGuardianExecute = false,
+    this.hasSmartReroll = false,
+    this.hasRerollShieldRestore = false,
+    this.hasReactionSpreadChip = false,
+    this.hasWeaknessUltCdrChip = false,
   });
 
   /// Phase 1–5 baseline run configuration allowing all 10 weapons.
@@ -252,7 +378,20 @@ class RunModifiers {
       ultimateChargeRateMultiplier = 1.0,
       counterWeaknessBonusMultiplier = 1.0,
       unlockedWeapons = null,
-      starterTurretWeapon = WeaponId.aeroShotgun;
+      starterTurretWeapon = WeaponId.aeroShotgun,
+      hasReactiveBulkhead = false,
+      hasEmergencyAegis = false,
+      hasFortressBastion = false,
+      hasShieldNova = false,
+      hasFullShieldOverclock = false,
+      hasShieldArcDischarge = false,
+      hasGuardianTwinSalvo = false,
+      hasGuardianCatalyst = false,
+      hasGuardianExecute = false,
+      hasSmartReroll = false,
+      hasRerollShieldRestore = false,
+      hasReactionSpreadChip = false,
+      hasWeaknessUltCdrChip = false;
 
   /// Resolves combat modifiers from a persisted or sandbox [PlayerProfile].
   factory RunModifiers.fromProfile(
@@ -297,6 +436,19 @@ class RunModifiers {
           ? 1.15
           : 1.0,
       unlockedWeapons: Set<WeaponId>.unmodifiable(profile.unlockedWeapons),
+      hasReactiveBulkhead: hpLv >= 3,
+      hasEmergencyAegis: hpLv >= 6,
+      hasFortressBastion: hpLv >= 10,
+      hasShieldNova: shieldLv >= 3,
+      hasFullShieldOverclock: shieldLv >= 6,
+      hasShieldArcDischarge: shieldLv >= 10,
+      hasGuardianTwinSalvo: damageLv >= 3,
+      hasGuardianCatalyst: damageLv >= 6,
+      hasGuardianExecute: damageLv >= 10,
+      hasSmartReroll: rerollLv >= 2,
+      hasRerollShieldRestore: rerollLv >= 4,
+      hasReactionSpreadChip: equipped.contains(ChipId.reactionAmplifier),
+      hasWeaknessUltCdrChip: equipped.contains(ChipId.counterProtocol),
     );
   }
 
@@ -341,4 +493,43 @@ class RunModifiers {
 
   /// Weapon mounted in T2 when [hasTurretStartChip] is `true`.
   final WeaponId starterTurretWeapon;
+
+  /// Dome Armor Lv.3: hull hits emit a defensive knockback shockwave.
+  final bool hasReactiveBulkhead;
+
+  /// Dome Armor Lv.6: once/run at <=25% HP, restores full Shield + blast.
+  final bool hasEmergencyAegis;
+
+  /// Dome Armor Lv.10: hull hits do not drop Kill-Streak Overclock tier.
+  final bool hasFortressBastion;
+
+  /// Shield Capacitors Lv.3: shield break emits an EMP shockwave ring.
+  final bool hasShieldNova;
+
+  /// Shield Capacitors Lv.6: +20% Guardian fire rate while shield is 100%.
+  final bool hasFullShieldOverclock;
+
+  /// Shield Capacitors Lv.10: reaching 100% shield arcs lightning at 3 foes.
+  final bool hasShieldArcDischarge;
+
+  /// Guardian Core Lv.3: every 5th shot fires twin parallel lances.
+  final bool hasGuardianTwinSalvo;
+
+  /// Guardian Core Lv.6: Guardian always applies elemental status & +8% crit.
+  final bool hasGuardianCatalyst;
+
+  /// Guardian Core Lv.10: executes non-bosses below 15% HP.
+  final bool hasGuardianExecute;
+
+  /// Reroll Cache Lv.2: rerolls guarantee an upgrade/fusion card when eligible.
+  final bool hasSmartReroll;
+
+  /// Reroll Cache Lv.4: rerolling restores +15 Fortress Shield.
+  final bool hasRerollShieldRestore;
+
+  /// Catalyst Matrix chip: reaction kills spread status tags to nearby foes.
+  final bool hasReactionSpreadChip;
+
+  /// Adaptive Core chip: weakness kills shave 0.4s off Ultimate cooldowns.
+  final bool hasWeaknessUltCdrChip;
 }

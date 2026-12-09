@@ -312,6 +312,24 @@ class FortressDomeComponent extends PositionComponent
       );
     }
 
+    if (runState.isShieldGateActive) {
+      final gateAlpha = (runState.shieldGateRemainingSeconds / 0.35).clamp(
+        0.25,
+        1.0,
+      );
+      _shimmerPaint
+        ..color = Color.fromRGBO(224, 247, 255, gateAlpha)
+        ..strokeWidth = 5.0;
+      canvas.drawArc(
+        _domeOuterRect,
+        _arcStartAngle,
+        _arcSweepAngle,
+        false,
+        _shimmerPaint,
+      );
+      _shimmerPaint.strokeWidth = 3.2;
+    }
+
     // Central Guardian Reactor hub.
     const guardianOffset = Offset(
       ArenaConstants.guardianX,

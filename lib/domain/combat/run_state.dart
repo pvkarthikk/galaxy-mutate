@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../draft/draft_card.dart';
+import 'combo_streak.dart';
 import 'element_type.dart';
 import 'target_priority.dart';
 import 'ultimate_skill.dart';
@@ -24,6 +25,8 @@ class RunState {
     required this.shieldRegenDelaySeconds,
     required this.timeSinceLastHitSeconds,
     required this.shieldRegenSuppressedSeconds,
+    this.shieldGateRemainingSeconds = 0.0,
+    this.emergencyAegisUsed = false,
     required this.currentWave,
     required this.totalWaves,
     required this.targetPriority,
@@ -44,6 +47,7 @@ class RunState {
     required this.isPaused,
     required this.overdriveUlt,
     required this.orbitalUlt,
+    this.comboStreak = const ComboStreakState.initial(),
     required this.status,
   });
 
@@ -71,6 +75,8 @@ class RunState {
       shieldRegenDelaySeconds: shieldRegenDelaySeconds,
       timeSinceLastHitSeconds: shieldRegenDelaySeconds,
       shieldRegenSuppressedSeconds: 0.0,
+      shieldGateRemainingSeconds: 0.0,
+      emergencyAegisUsed: false,
       currentWave: 1,
       totalWaves: totalWaves,
       targetPriority: targetPriority,
@@ -91,9 +97,13 @@ class RunState {
       isPaused: false,
       overdriveUlt: const UltimateState.overdrivePulse(),
       orbitalUlt: const UltimateState.orbitalRepair(),
+      comboStreak: const ComboStreakState.initial(),
       status: RunStatus.active,
     );
   }
+
+  /// Duration of brief post-shield-break grace invulnerability (seconds).
+  static const double shieldGateDurationSeconds = 0.35;
 
   /// Active stage index (1-based).
   final int stageNumber;
@@ -121,6 +131,12 @@ class RunState {
 
   /// Remaining seconds during which Acid Spitters suppress shield regen.
   final double shieldRegenSuppressedSeconds;
+
+  /// Remaining Shield-Gate invulnerability grace seconds after shield break.
+  final double shieldGateRemainingSeconds;
+
+  /// Whether the Lv.6 Dome Armor Emergency Aegis perk has already triggered.
+  final bool emergencyAegisUsed;
 
   /// Active wave number (`1..totalWaves`).
   final int currentWave;
@@ -182,6 +198,9 @@ class RunState {
   /// Ult 2: Orbital Shield Repair & EMP Sweep state.
   final UltimateState orbitalUlt;
 
+  /// Live Kill-Streak & Tactical Overclock combo state.
+  final ComboStreakState comboStreak;
+
   /// Current run outcome state.
   final RunStatus status;
 
@@ -192,6 +211,9 @@ class RunState {
   double get shieldRatio =>
       domeMaxShield <= 0 ? 0.0 : (domeShield / domeMaxShield).clamp(0, 1);
 
+  /// Whether the Fortress Shield-Gate grace barrier is currently active.
+  bool get isShieldGateActive => shieldGateRemainingSeconds > 0.0;
+
   /// Normalized XP progress toward [xpToNextLevel] in `[0.0, 1.0]`.
   double get xpProgress => xpToNextLevel <= 0
       ? 1.0
@@ -201,11 +223,22 @@ class RunState {
   bool get canLevelUp => currentLevelXp >= xpToNextLevel;
 
   /// Applies [amount] damage to shield first, overflowing into dome HP.
-  RunState applyDomeDamage(double amount) {
+  ///
+  /// When [allowShieldGate] is `true`, follow-up hits during an active
+  /// [shieldGateRemainingSeconds] window are absorbed cleanly, and shattering
+  /// the shield grants [shieldGateDurationSeconds] of grace against pile-ons.
+  RunState applyDomeDamage(
+    double amount, {
+    bool allowShieldGate = false,
+    bool protectStreakOnHullHit = false,
+  }) {
     if (status != RunStatus.active ||
         !amount.isFinite ||
         amount <= 0 ||
         godShieldEnabled) {
+      return this;
+    }
+    if (allowShieldGate && shieldGateRemainingSeconds > 0.0) {
       return this;
     }
 
@@ -214,11 +247,21 @@ class RunState {
     final overflow = amount - absorbedByShield;
     final nextHp = math.max(0.0, domeHp - overflow);
     final nextStatus = nextHp <= 0.0 ? RunStatus.defeat : RunStatus.active;
+    final shieldBroke =
+        domeShield > 0.0 && nextShield <= 0.0 && overflow < domeMaxShield;
+    final nextGate = (allowShieldGate && shieldBroke && nextHp > 0.0)
+        ? shieldGateDurationSeconds
+        : shieldGateRemainingSeconds;
+    final nextStreak = nextHp < domeHp
+        ? comboStreak.onHullDamage(protectedByPerk: protectStreakOnHullHit)
+        : comboStreak;
 
     return copyWith(
       domeShield: nextShield,
       domeHp: nextHp,
       timeSinceLastHitSeconds: 0.0,
+      shieldGateRemainingSeconds: nextGate,
+      comboStreak: nextStreak,
       status: nextStatus,
     );
   }
@@ -236,12 +279,13 @@ class RunState {
     );
   }
 
-  /// Advances shield regeneration delay timer and restores shield when eligible.
+  /// Advances shield regeneration delay, shield-gate grace, and restores shield.
   RunState tickShieldRegen(double dt) {
     if (status != RunStatus.active || !dt.isFinite || dt <= 0) {
       return this;
     }
 
+    final nextGate = math.max(0.0, shieldGateRemainingSeconds - dt);
     final nextElapsed = timeSinceLastHitSeconds + dt;
     if (shieldRegenSuppressedSeconds > 0) {
       final remainingSuppression = math.max(
@@ -251,11 +295,15 @@ class RunState {
       return copyWith(
         timeSinceLastHitSeconds: nextElapsed,
         shieldRegenSuppressedSeconds: remainingSuppression,
+        shieldGateRemainingSeconds: nextGate,
       );
     }
 
     if (nextElapsed <= shieldRegenDelaySeconds || domeShield >= domeMaxShield) {
-      return copyWith(timeSinceLastHitSeconds: nextElapsed);
+      return copyWith(
+        timeSinceLastHitSeconds: nextElapsed,
+        shieldGateRemainingSeconds: nextGate,
+      );
     }
 
     final regenTime = timeSinceLastHitSeconds >= shieldRegenDelaySeconds
@@ -268,11 +316,32 @@ class RunState {
     return copyWith(
       domeShield: nextShield,
       timeSinceLastHitSeconds: nextElapsed,
+      shieldGateRemainingSeconds: nextGate,
     );
   }
 
-  /// Records a defeated enemy's rewards, grants +1 reroll on mini-boss kill,
-  /// optionally heals on boss kill, and clears Force Focus if it matched.
+  /// Advances the Kill-Streak decay timer by [dt] seconds.
+  RunState tickComboStreak(double dt) {
+    if (status != RunStatus.active || !dt.isFinite || dt <= 0) {
+      return this;
+    }
+    final nextStreak = comboStreak.tick(dt);
+    if (identical(nextStreak, comboStreak)) {
+      return this;
+    }
+    return copyWith(comboStreak: nextStreak);
+  }
+
+  /// Extends the active Kill-Streak decay window (e.g. on reaction or `+W`).
+  RunState extendComboStreak([double? seconds]) {
+    final nextStreak = comboStreak.extendWindow(seconds);
+    return identical(nextStreak, comboStreak)
+        ? this
+        : copyWith(comboStreak: nextStreak);
+  }
+
+  /// Records a defeated enemy's rewards, increments Kill-Streak, grants +1 reroll
+  /// on mini-boss kill, optionally heals on boss kill, and clears Force Focus.
   RunState recordEnemyKill({
     required String enemyId,
     required int xp,
@@ -299,6 +368,76 @@ class RunState {
       blueprintsEarned: blueprintsEarned + blueprints,
       rerollsRemaining: rerollsRemaining + (isMiniBoss ? 1 : 0),
       forcedTargetEnemyId: shouldClearFocus ? null : _unset,
+      comboStreak: comboStreak.registerKill(),
+    );
+  }
+
+  /// Credits bonus Scrap (Vanguard Bounty or Golden Salvage Drone).
+  RunState grantBonusScrap(int amount) {
+    if (amount <= 0) {
+      return this;
+    }
+    return copyWith(scrapEarned: scrapEarned + amount);
+  }
+
+  /// Grants [count] extra free Card Draft reroll(s).
+  RunState grantReroll([int count = 1]) {
+    if (count <= 0) {
+      return this;
+    }
+    return copyWith(rerollsRemaining: rerollsRemaining + count);
+  }
+
+  /// Restores [amount] Fortress Dome Shield (capped at [domeMaxShield]).
+  RunState restoreShield(double amount) {
+    if (status != RunStatus.active || !amount.isFinite || amount <= 0) {
+      return this;
+    }
+    return copyWith(
+      domeShield: math.min(domeMaxShield, domeShield + amount),
+      shieldRegenSuppressedSeconds: 0.0,
+    );
+  }
+
+  /// Activates the once-per-run Lv.6 Emergency Aegis shield restoration.
+  RunState triggerEmergencyAegis() {
+    if (emergencyAegisUsed || status != RunStatus.active) {
+      return this;
+    }
+    return copyWith(
+      domeShield: domeMaxShield,
+      shieldRegenSuppressedSeconds: 0.0,
+      shieldGateRemainingSeconds: shieldGateDurationSeconds,
+      emergencyAegisUsed: true,
+    );
+  }
+
+  /// Shaves [seconds] off both Ultimate cooldowns (e.g. Vanguard Bounty or Adaptive Core).
+  RunState reduceUltimateCooldowns(double seconds) {
+    if (status != RunStatus.active || !seconds.isFinite || seconds <= 0) {
+      return this;
+    }
+    return copyWith(
+      overdriveUlt: overdriveUlt.copyWith(
+        remainingCooldownSeconds: math.max(
+          0.0,
+          overdriveUlt.remainingCooldownSeconds - seconds,
+        ),
+      ),
+      orbitalUlt: orbitalUlt.copyWith(
+        remainingCooldownSeconds: math.max(
+          0.0,
+          orbitalUlt.remainingCooldownSeconds - seconds,
+        ),
+      ),
+    );
+  }
+
+  /// Immediately resets both Ultimates to ready (Golden Salvage Overcharge drop).
+  RunState rechargeAllUltimates() {
+    return copyWith(
+      overdriveUlt: overdriveUlt.copyWith(remainingCooldownSeconds: 0.0),
+      orbitalUlt: orbitalUlt.copyWith(remainingCooldownSeconds: 0.0),
     );
   }
 
@@ -417,6 +556,8 @@ class RunState {
     double? shieldRegenDelaySeconds,
     double? timeSinceLastHitSeconds,
     double? shieldRegenSuppressedSeconds,
+    double? shieldGateRemainingSeconds,
+    bool? emergencyAegisUsed,
     int? currentWave,
     int? totalWaves,
     TargetPriority? targetPriority,
@@ -437,6 +578,7 @@ class RunState {
     bool? isPaused,
     UltimateState? overdriveUlt,
     UltimateState? orbitalUlt,
+    ComboStreakState? comboStreak,
     RunStatus? status,
   }) {
     return RunState(
@@ -452,6 +594,9 @@ class RunState {
           timeSinceLastHitSeconds ?? this.timeSinceLastHitSeconds,
       shieldRegenSuppressedSeconds:
           shieldRegenSuppressedSeconds ?? this.shieldRegenSuppressedSeconds,
+      shieldGateRemainingSeconds:
+          shieldGateRemainingSeconds ?? this.shieldGateRemainingSeconds,
+      emergencyAegisUsed: emergencyAegisUsed ?? this.emergencyAegisUsed,
       currentWave: currentWave ?? this.currentWave,
       totalWaves: totalWaves ?? this.totalWaves,
       targetPriority: targetPriority ?? this.targetPriority,
@@ -475,6 +620,7 @@ class RunState {
       isPaused: isPaused ?? this.isPaused,
       overdriveUlt: overdriveUlt ?? this.overdriveUlt,
       orbitalUlt: orbitalUlt ?? this.orbitalUlt,
+      comboStreak: comboStreak ?? this.comboStreak,
       status: status ?? this.status,
     );
   }

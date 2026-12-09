@@ -5,8 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/session_controller.dart';
 import '../domain/combat/element_type.dart';
 import '../domain/hive/mutations.dart';
-import '../domain/progression/meta_upgrades.dart';
-import '../domain/progression/player_profile.dart';
+import '../domain/progression/next_goal_tracker.dart';
 import '../domain/progression/run_outcome.dart';
 import '../domain/progression/stage_catalog.dart';
 import '../domain/synergy/fusion_matrix.dart';
@@ -58,7 +57,10 @@ class PostRunDebriefScreen extends StatelessWidget {
           animation: sessionController,
           builder: (context, _) {
             final profile = sessionController.profile;
-            final quickUpgrade = _findCheapestAffordableUpgrade(profile);
+            final quickPurchase = NextGoalTracker.findBestAffordablePurchase(
+              profile,
+            );
+            final nextGoal = NextGoalTracker.computeNextGoal(profile);
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -142,6 +144,10 @@ class PostRunDebriefScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 10.0),
                       _RewardsSummaryCard(outcome: outcome),
+                      if (nextGoal != null) ...[
+                        const SizedBox(height: 10.0),
+                        _NextGoalProgressCard(goal: nextGoal),
+                      ],
                       const SizedBox(height: 10.0),
                       _DamageAndMutationBreakdownCard(outcome: outcome),
                     ],
@@ -159,21 +165,23 @@ class PostRunDebriefScreen extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (quickUpgrade != null) ...[
+                      if (quickPurchase != null) ...[
                         FilledButton.icon(
                           key: const Key('debrief_upgrade_and_retry'),
                           onPressed: () async {
-                            await sessionController.purchaseUpgrade(
-                              quickUpgrade.id,
-                            );
+                            await _applyQuickPurchase(quickPurchase);
                             if (!context.mounted) {
                               return;
                             }
                             onRetryStage();
                           },
-                          icon: const Icon(Icons.bolt_rounded),
+                          icon: Icon(
+                            quickPurchase.kind == NextGoalKind.weaponUnlock
+                                ? Icons.auto_awesome_rounded
+                                : Icons.bolt_rounded,
+                          ),
                           label: Text(
-                            'BUY ${quickUpgrade.label.toUpperCase()} (${quickUpgrade.cost} SCRAP) & RETRY',
+                            _quickPurchaseLabel(quickPurchase),
                             textAlign: TextAlign.center,
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
@@ -254,19 +262,124 @@ class PostRunDebriefScreen extends StatelessWidget {
     );
   }
 
-  ({PermanentUpgradeId id, String label, int cost})?
-  _findCheapestAffordableUpgrade(PlayerProfile profile) {
-    ({PermanentUpgradeId id, String label, int cost})? best;
-    for (final spec in MetaProgressionCatalog.allUpgrades) {
-      final cost = profile.nextUpgradeCost(spec.id);
-      if (cost == null || profile.scrap < cost) {
-        continue;
-      }
-      if (best == null || cost < best.cost) {
-        best = (id: spec.id, label: spec.displayName, cost: cost);
-      }
+  Future<void> _applyQuickPurchase(NextGoalSummary purchase) async {
+    switch (purchase.kind) {
+      case NextGoalKind.weaponUnlock:
+        if (purchase.weaponId != null) {
+          await sessionController.unlockWeapon(purchase.weaponId!);
+        }
+      case NextGoalKind.chipUnlock:
+        if (purchase.chipId != null) {
+          await sessionController.unlockChip(purchase.chipId!);
+          if (sessionController.profile.unlockedChips.contains(
+                purchase.chipId!,
+              ) &&
+              !sessionController.profile.equippedChips.contains(
+                purchase.chipId!,
+              )) {
+            await sessionController.toggleEquipChip(purchase.chipId!);
+          }
+        }
+      case NextGoalKind.upgradeMilestone:
+      case NextGoalKind.upgradeLevel:
+        if (purchase.upgradeId != null) {
+          await sessionController.purchaseUpgrade(purchase.upgradeId!);
+        }
+      case NextGoalKind.codexMilestone:
+        break;
     }
-    return best;
+  }
+
+  String _quickPurchaseLabel(NextGoalSummary purchase) {
+    return switch (purchase.kind) {
+      NextGoalKind.weaponUnlock =>
+        'UNLOCK ${purchase.title.toUpperCase()} (${purchase.targetValue} ${purchase.unitLabel}) & RETRY',
+      NextGoalKind.chipUnlock =>
+        'UNLOCK & EQUIP ${purchase.title.toUpperCase()} (${purchase.targetValue} ${purchase.unitLabel}) & RETRY',
+      NextGoalKind.upgradeMilestone || NextGoalKind.upgradeLevel =>
+        'BUY ${purchase.title.toUpperCase()} (${purchase.targetValue} ${purchase.unitLabel}) & RETRY',
+      NextGoalKind.codexMilestone => 'RETRY STAGE',
+    };
+  }
+}
+
+class _NextGoalProgressCard extends StatelessWidget {
+  const _NextGoalProgressCard({required this.goal});
+
+  final NextGoalSummary goal;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = goal.isReady
+        ? const Color(0xFFFFD166)
+        : const Color(0xFF38BDF8);
+    return Container(
+      key: const Key('debrief_next_goal_card'),
+      padding: const EdgeInsets.all(11.0),
+      decoration: BoxDecoration(
+        color: goal.isReady ? const Color(0xEE1E1809) : const Color(0xEE0A1328),
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(color: accent.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                goal.isReady ? Icons.auto_awesome_rounded : Icons.flag_rounded,
+                size: 14.0,
+                color: accent,
+              ),
+              const SizedBox(width: 6.0),
+              Expanded(
+                child: Text(
+                  goal.isReady
+                      ? 'UNLOCK READY: ${goal.title.toUpperCase()}'
+                      : 'NEXT GOAL: ${goal.title.toUpperCase()}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 11.0,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6.0),
+              Text(
+                '${math.min(goal.currentValue, goal.targetValue)}/${goal.targetValue} ${goal.unitLabel}',
+                style: const TextStyle(
+                  color: Color(0xFFE6F1FF),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6.0),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4.0),
+            child: LinearProgressIndicator(
+              value: goal.progress,
+              minHeight: 5.5,
+              backgroundColor: const Color(0xFF1E293B),
+              valueColor: AlwaysStoppedAnimation<Color>(accent),
+            ),
+          ),
+          const SizedBox(height: 5.0),
+          Text(
+            goal.subtitle,
+            style: const TextStyle(
+              color: Color(0xFFCBD5E1),
+              fontSize: 11.0,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
